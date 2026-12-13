@@ -11,6 +11,8 @@ from custom_components.switchbot_art_frame import CARD_URL, _async_register_card
 from custom_components.switchbot_art_frame.const import DOMAIN
 from custom_components.switchbot_art_frame.resize import SIZES
 
+from .test_integration import ENTITY_ID, setup_entry  # noqa: F401
+
 CARD = (
     Path(__file__).parents[1]
     / "custom_components/switchbot_art_frame/frontend/art-frame-card.js"
@@ -52,6 +54,18 @@ def test_card_has_preview_and_visual_editor() -> None:
     assert "static getConfigForm()" in source
     assert "getEntitySuggestion:" in source
     assert f'const INTEGRATION = "{DOMAIN}";' in source
+
+
+async def test_card_reads_the_sensors_attributes(
+    hass: HomeAssistant,
+    setup_entry,  # noqa: F811
+) -> None:
+    """The card takes the frame's size and orientation from these."""
+    source = CARD.read_text(encoding="utf-8")
+    attributes = hass.states.get(ENTITY_ID).attributes
+    for name in ("frame_size", "orientation"):
+        assert f"frame.{name}" in source
+        assert name in attributes
 
 
 async def test_card_skipped_without_frontend(hass: HomeAssistant) -> None:

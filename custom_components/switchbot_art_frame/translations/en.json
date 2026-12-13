@@ -8,6 +8,18 @@
           "switchbot_entry_id": "Art Frame"
         }
       },
+      "frame": {
+        "title": "Size and orientation",
+        "description": "Images sent from the dashboard card, or by Show image with Fit set, are resized to suit. You can change these later with Configure.",
+        "data": {
+          "size": "Screen size",
+          "orientation": "Orientation"
+        },
+        "data_description": {
+          "size": "Measured diagonally, in inches.",
+          "orientation": "How the frame is mounted."
+        }
+      },
       "account": {
         "title": "SwitchBot account (optional)",
         "description": "Needed only for Show image, which puts new images on the frame without the SwitchBot app, and to keep SwitchBot's cloud album in step when images are deleted. Uses SwitchBot's private app API (as PySwitchbot does to get encryption keys); it isn't officially supported and could change. Google or Apple sign-in accounts won't work. The password isn't stored: Home Assistant keeps a session token instead, and asks for the password again if SwitchBot ends the session. Leave blank to skip.",
@@ -44,6 +56,22 @@
       "frame_not_in_account": "Logged in, but this frame isn't in that SwitchBot account."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Size and orientation",
+        "description": "Images sent from the dashboard card, or by Show image with Fit set, are resized to suit.",
+        "data": {
+          "size": "Screen size",
+          "orientation": "Orientation"
+        },
+        "data_description": {
+          "size": "Measured diagonally, in inches.",
+          "orientation": "How the frame is mounted."
+        }
+      }
+    }
+  },
   "entity": {
     "sensor": {
       "local_images": {
@@ -57,6 +85,16 @@
           },
           "free_slots": {
             "name": "Free slots"
+          },
+          "frame_size": {
+            "name": "Frame size"
+          },
+          "orientation": {
+            "name": "Orientation",
+            "state": {
+              "portrait": "Portrait",
+              "landscape": "Landscape"
+            }
           }
         }
       }
@@ -123,11 +161,11 @@
         },
         "size": {
           "name": "Frame size",
-          "description": "The frame's screen size in inches (13.3 if not given). Only used with Fit."
+          "description": "The screen size to resize for, in inches, instead of the one set for the frame in this integration. Only used with Fit."
         },
         "orientation": {
           "name": "Orientation",
-          "description": "How the frame is mounted (portrait if not given). Only used with Fit."
+          "description": "The orientation to resize for, instead of the one set for the frame in this integration. Only used with Fit."
         },
         "background": {
           "name": "Background",

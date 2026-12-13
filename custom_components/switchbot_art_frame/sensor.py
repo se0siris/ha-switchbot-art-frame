@@ -31,7 +31,13 @@ from .art_frame import (
     async_refresh,
     stored_images,
 )
-from .const import CONF_SWITCHBOT_ENTRY_ID, MAX_LOCAL_IMAGES, SWITCHBOT_CLOUD_DOMAIN
+from .const import (
+    CONF_ORIENTATION,
+    CONF_SIZE,
+    CONF_SWITCHBOT_ENTRY_ID,
+    MAX_LOCAL_IMAGES,
+    SWITCHBOT_CLOUD_DOMAIN,
+)
 from .fetch import AddressNotAllowedError, FetchError, async_fetch
 from .media import async_read_media, read_file
 from .resize import DEFAULT_SIZE, PORTRAIT, WHITE, ImageFormatError, fit_image
@@ -83,7 +89,11 @@ async def async_setup_entry(
     async_add_entities(
         [
             ArtFrameLocalImagesSensor(
-                coordinator, core_device, entry.runtime_data.account
+                coordinator,
+                core_device,
+                entry.runtime_data.account,
+                entry.options.get(CONF_SIZE, DEFAULT_SIZE),
+                entry.options.get(CONF_ORIENTATION, PORTRAIT),
             )
         ]
     )
@@ -103,11 +113,15 @@ class ArtFrameLocalImagesSensor(
         coordinator: SwitchbotDataUpdateCoordinator,
         core_device: dr.DeviceEntry | None,
         account: SwitchBotAccount | None = None,
+        size: str = DEFAULT_SIZE,
+        orientation: str = PORTRAIT,
     ) -> None:
         """Initialise the sensor."""
         super().__init__(coordinator)
         self._device = coordinator.device
         self._account = account
+        self._size = size
+        self._orientation = orientation
         self._attr_unique_id = f"{coordinator.base_unique_id}-local_images"
         self.device_entry = core_device
         if core_device is None:
@@ -138,6 +152,19 @@ class ArtFrameLocalImagesSensor(
         """Return the number of locally stored images."""
         image_ids = self._image_ids()
         return len(image_ids) if image_ids is not None else None
+
+    @property
+    def capability_attributes(self) -> dict[str, Any]:
+        """Return the frame's size and orientation, for the card.
+
+        Unlike the other attributes, these are still there while the frame is
+        unavailable.
+        """
+        return {
+            **(super().capability_attributes or {}),
+            "frame_size": self._size,
+            "orientation": self._orientation,
+        }
 
     @property
     def extra_state_attributes(self) -> Mapping[str, Any]:
@@ -358,8 +385,8 @@ class ArtFrameLocalImagesSensor(
         if fit:
             resize = {
                 "fit": fit,
-                "size": size or DEFAULT_SIZE,
-                "orientation": orientation or PORTRAIT,
+                "size": size or self._size,
+                "orientation": orientation or self._orientation,
                 "background": background or WHITE,
             }
         elif size or orientation or background:

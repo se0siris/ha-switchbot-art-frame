@@ -6,8 +6,10 @@
  *
  *   type: custom:switchbot-art-frame-card
  *   entity: sensor.art_frame_eeff_local_images
- *   orientation: portrait   # or landscape
- *   size: 13.3              # or 7.3 or 31.5 (inches)
+ *
+ * The frame's size and orientation are set in the integration, and read from
+ * the sensor's attributes. `size` and `orientation` in the card's config, from
+ * before that was possible, still override them.
  *
  * The image is fitted to the frame in the browser and uploaded as a file to
  * the integration's show_image endpoint, which does what the show_image action
@@ -19,14 +21,12 @@ const CARD_TAG = "switchbot-art-frame-card";
 const INTEGRATION = "switchbot_art_frame";
 const MAX_IMAGES = 10;
 // Screen resolution of each frame size (in inches), as [long side, short side].
-// The frame doesn't report its size in a form we can map yet, so it's set in
-// the card's config.
 const SIZES = {
   "13.3": [1600, 1200],
   "7.3": [800, 480],
   "31.5": [2560, 1440],
 };
-const DEFAULT_SIZE = "13.3";
+const DEFAULT_SIZE = "13.3"; // if the sensor can't be found
 // JPEG qualities to try, best first, when the PNG is too large to send.
 const JPEG_QUALITIES = [0.92, 0.85, 0.75, 0.65, 0.5, 0.4, 0.3];
 // SwitchBot's upload endpoint rejects large bodies (413). Its limit isn't
@@ -42,8 +42,6 @@ const HINT =
 const FIELDS = {
   entity: ["Art Frame", "The frame's Local images sensor"],
   title: ["Title", "The card's heading. Art Frame if not set"],
-  size: ["Screen size", "13.3\" if not set"],
-  orientation: ["Orientation", "How the frame is hung. Portrait if not set"],
   fit: ["Image fit", "Can also be switched on the card. Fill if not set"],
 };
 
@@ -51,14 +49,9 @@ const FIELDS = {
 // integration finds them even if they've been renamed.
 const isArtFrame = (hass, entityId) => hass.entities[entityId]?.platform === INTEGRATION;
 
-// The config a new card starts with. The defaults are spelled out so that the
-// editor shows them as selected.
-const newConfig = (entity) => ({
-  entity,
-  size: DEFAULT_SIZE,
-  orientation: "portrait",
-  fit: "fill",
-});
+// The config a new card starts with. The default fit is spelled out so that the
+// editor shows it as selected.
+const newConfig = (entity) => ({ entity, fit: "fill" });
 
 class SwitchBotArtFrameCard extends HTMLElement {
   /** The config a new card starts with, also used for the card picker's preview. */
@@ -68,17 +61,6 @@ class SwitchBotArtFrameCard extends HTMLElement {
 
   /** The visual editor, which HA builds from this. */
   static getConfigForm() {
-    // Dropdowns, as HA's other select styles don't match the number that
-    // YAML makes of `size: 13.3` to its option.
-    const select = (name, options) => ({
-      name,
-      selector: {
-        select: {
-          mode: "dropdown",
-          options: options.map(([value, label]) => ({ value, label })),
-        },
-      },
-    });
     return {
       schema: [
         {
@@ -87,21 +69,18 @@ class SwitchBotArtFrameCard extends HTMLElement {
           selector: { entity: { filter: { integration: INTEGRATION, domain: "sensor" } } },
         },
         { name: "title", selector: { text: {} } },
-        select(
-          "size",
-          Object.entries(SIZES).map(([size, [long, short]]) => [
-            size,
-            `${size}" (${short}\u00d7${long})`,
-          ]),
-        ),
-        select("orientation", [
-          ["portrait", "Portrait"],
-          ["landscape", "Landscape"],
-        ]),
-        select("fit", [
-          ["fill", "Fill: crop to fill the frame"],
-          ["fit", "Fit: whole image, with white borders"],
-        ]),
+        {
+          name: "fit",
+          selector: {
+            select: {
+              mode: "dropdown",
+              options: [
+                { value: "fill", label: "Fill: crop to fill the frame" },
+                { value: "fit", label: "Fit: whole image, with white borders" },
+              ],
+            },
+          },
+        },
       ],
       computeLabel: (field) => FIELDS[field.name]?.[0],
       computeHelper: (field) => FIELDS[field.name]?.[1],
@@ -111,11 +90,10 @@ class SwitchBotArtFrameCard extends HTMLElement {
   setConfig(config) {
     if (!config.entity) throw new Error("Set entity to the frame's Local images sensor");
     // YAML reads `size: 13.3` as a number, so compare it as a string.
-    const size = String(config.size ?? DEFAULT_SIZE);
-    if (!Object.hasOwn(SIZES, size)) {
+    if (config.size != null && !Object.hasOwn(SIZES, String(config.size))) {
       throw new Error(`size must be one of ${Object.keys(SIZES).join(", ")} (inches)`);
     }
-    this._config = { orientation: "portrait", fit: "fill", ...config, size };
+    this._config = { fit: "fill", ...config };
     this._fit = this._config.fit;
     this._busy = false;
     this._image = null;
@@ -126,20 +104,24 @@ class SwitchBotArtFrameCard extends HTMLElement {
     this._hass = hass;
     if (!this._root) this._render();
     this._updateCount();
+    this._updateShape();
   }
 
   getCardSize() {
     return this._image ? 9 : 2;
   }
 
+  /** The frame's resolution as it's mounted, as [width, height]. */
   get _size() {
-    const [long, short] = SIZES[this._config.size];
-    return this._config.orientation === "landscape" ? [long, short] : [short, long];
+    const frame = this._hass?.states[this._config.entity]?.attributes ?? {};
+    const size = String(this._config.size ?? frame.frame_size);
+    const [long, short] = SIZES[Object.hasOwn(SIZES, size) ? size : DEFAULT_SIZE];
+    const orientation = this._config.orientation ?? frame.orientation;
+    return orientation === "landscape" ? [long, short] : [short, long];
   }
 
   _render() {
     if (!this._root) this._root = this.attachShadow({ mode: "open" });
-    const [w, h] = this._size;
     this._root.innerHTML = `
       <style>
         ha-card { padding: 16px; }
@@ -157,7 +139,7 @@ class SwitchBotArtFrameCard extends HTMLElement {
           font: inherit;
         }
         .pick.has-image {
-          aspect-ratio: ${w} / ${h}; max-height: 60vh; border-style: solid; padding: 0;
+          aspect-ratio: var(--frame-shape); max-height: 60vh; border-style: solid; padding: 0;
         }
         .pick canvas { width: 100%; height: 100%; display: block; }
         .pick[disabled] { cursor: progress; }
@@ -226,8 +208,20 @@ class SwitchBotArtFrameCard extends HTMLElement {
         this._sync();
       });
     }
+    this._shape = null;
     this._sync();
     this._updateCount();
+    this._updateShape();
+  }
+
+  /** Follow the frame's size and orientation, redrawing any picked image. */
+  _updateShape() {
+    const shape = this._size.join(" / ");
+    // Leave an image that's being sent alone; the next update catches up.
+    if (this._busy || shape === this._shape) return;
+    this._shape = shape;
+    this._els.pick.style.setProperty("--frame-shape", shape);
+    this._draw();
   }
 
   _updateCount() {

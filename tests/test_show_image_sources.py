@@ -88,6 +88,27 @@ async def test_resizes_data(
     assert sent_image(cloud_flow).size == size
 
 
+@pytest.mark.parametrize(
+    ("options", "size"),
+    [
+        ({}, (800, 480)),
+        ({"orientation": "portrait"}, (480, 800)),
+        ({"size": "13.3"}, (1600, 1200)),
+    ],
+)
+async def test_resizes_for_the_frames_settings(
+    hass: HomeAssistant, setup_entry, request, options, size
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_entry, options={"size": "7.3", "orientation": "landscape"}
+    )
+    await hass.config_entries.async_reload(setup_entry.entry_id)
+    # After the reload, which replaces the entity this puts its fakes in.
+    uploads = request.getfixturevalue("cloud_flow")
+    await show(hass, image_data=base64.b64encode(PHOTO).decode(), fit="fill", **options)
+    assert sent_image(uploads).size == size
+
+
 async def test_resizes_file(hass: HomeAssistant, cloud_flow, tmp_path) -> None:
     (tmp_path / "a.webp").write_bytes(PHOTO)
     hass.config.allowlist_external_dirs = {str(tmp_path)}

@@ -12,6 +12,10 @@ SWITCHBOT_ART_FRAME: Final = "art_frame"
 
 CONF_SWITCHBOT_ENTRY_ID: Final = "switchbot_entry_id"
 
+# Config entry options. Entries from 0.8 and earlier don't have them.
+CONF_SIZE: Final = "size"
+CONF_ORIENTATION: Final = "orientation"
+
 # The frame stores at most this many images locally.
 MAX_LOCAL_IMAGES: Final = 10
 

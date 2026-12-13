@@ -26,9 +26,9 @@ The first-generation SwitchBot AI Art Frame, which comes in three sizes:
 | 7.3"  |  800×480   | Tested                                                |
 | 31.5" | 2560×1440  | Untested; the actions should work, but see below      |
 
-The examples in this README are for the 13.3" frame (1200×1600). `show_image`
-(with its `fit` field) and the dashboard card can resize images for any of the
-three once their `size` is set.
+`show_image` (with its `fit` field) and the dashboard card resize images for
+any of the three, using the [size and orientation](#size-and-orientation) set
+for the frame.
 
 The **AI Art Frame 2** (released October 2026) is not supported and probably
 won't work. It may not be recognised by the core SwitchBot integration yet,
@@ -86,7 +86,7 @@ Or by hand: copy `custom_components/switchbot_art_frame` into your Home
 Assistant config's `custom_components` folder, then restart Home Assistant.
 
 Then go to Settings → Devices & services → Add integration → **SwitchBot Art
-Frame Tools**, and pick the frame.
+Frame Tools**, pick the frame, and set its size and orientation.
 
 The integration adds one entity to the existing Art Frame device.
 
@@ -97,7 +97,9 @@ Its attributes are:
 
 - `image_ids`: the stored images' IDs, oldest first;
 - `current_image_id`: the image on display;
-- `free_slots`: how many more images the frame can hold.
+- `free_slots`: how many more images the frame can hold;
+- `frame_size`, `orientation`: the frame's
+  [size and orientation](#size-and-orientation), as set in the integration.
 
 Some frames list one entry more than they hold: a `0`, or the newest image a
 second time. The sensor leaves those out of `image_ids` and its count. Such a
@@ -107,6 +109,16 @@ and `show_image` makes room first. The SwitchBot app may show a free place.
 The sensor updates when the frame advertises over Bluetooth and after each
 action. `homeassistant.update_entity` on the sensor reads the frame's status
 straight away.
+
+### Size and orientation
+
+The frame doesn't tell Home Assistant its size or which way round it is
+mounted, so these are set when adding the integration: the screen size in
+inches (13.3" unless changed) and portrait (the default) or landscape. To
+change them later, for example after turning the frame, select **Configure** on
+the integration's entry.
+
+The dashboard card uses them, and so does `show_image` when `fit` is set.
 
 ### SwitchBot account (optional)
 
@@ -163,10 +175,11 @@ Fields (give exactly one of the first four):
 - `fit`: resize the image to the frame's resolution. `fill` crops it to fill
   the frame, and `fit` shows the whole image with borders. Without it,
   the image is sent as it is. See [Resizing](#resizing);
-- `size`: with `fit`, the frame's screen size in inches: `13.3` (default),
-  `7.3` or `31.5`;
-- `orientation`: with `fit`, how the frame is mounted: `portrait` (default) or
-  `landscape`;
+- `size`: with `fit`, the screen size to resize for, in inches: `13.3`, `7.3`
+  or `31.5`. Defaults to the
+  [size set for the frame](#size-and-orientation);
+- `orientation`: with `fit`, the orientation to resize for: `portrait` or
+  `landscape`. Defaults to the one set for the frame;
 - `background`: with `fit`, what fills the borders and any transparent areas:
   `white` (default), `black`, `blur` (the image itself, enlarged and blurred;
   transparent areas stay white) or a colour such as `"#0a1a2f"` (in YAML, the
@@ -194,8 +207,7 @@ and transparent areas with the `background`, and sends a PNG if that is small en
 otherwise. It reads PNG, JPEG, WebP, AVIF, GIF (the first frame) and BMP, up
 to 30 MB and 64 megapixels.
 
-For a frame hung in landscape, set `orientation: landscape`; it defaults to
-`portrait`. Without `fit`, an image of a different shape is scaled to fit the
+Without `fit`, an image of a different shape is scaled to fit the
 screen, with a blurred copy of it filling the gaps.
 
 For `image_url`, anyone who may use the action can have Home Assistant fetch
@@ -241,7 +253,7 @@ data:
   image_path: /config/www/frame/today.png
 ```
 
-A camera's current picture, resized for a landscape frame:
+A camera's current picture, resized to fill the frame:
 
 ```yaml
 action: switchbot_art_frame.show_image
@@ -252,7 +264,6 @@ data:
     media_content_id: media-source://camera/camera.garden
     media_content_type: image/jpeg
   fit: fill
-  orientation: landscape
 ```
 
 > [!TIP]
@@ -382,13 +393,14 @@ entity: sensor.art_frame_eeff_local_images
 Options:
 
 - `entity` (required): the frame's Local images sensor;
-- `orientation`: `portrait` (default) or `landscape`;
-- `size`: the frame's screen size in inches, `13.3` (default, 1200×1600),
-  `7.3` (480×800) or `31.5` (1440×2560). The card can't detect it, so set it
-  for the smaller and larger frames;
 - `fit`: `fill` (default; crops the image to fill the frame) or `fit` (shows
   the whole image with white borders). This can also be switched on the card;
 - `title`: the card's heading (default "Art Frame").
+
+The card uses the [size and orientation](#size-and-orientation) set for the
+frame. `size` (`13.3`, `7.3` or `31.5`) and `orientation` (`portrait` or
+`landscape`) in a card's YAML override them; remove them from a card set up
+with version 0.8 or earlier to have it follow the frame's settings.
 
 The card shows how many images the frame holds and, when it's full, notes that
 sending will replace the oldest. Choose a PNG or JPEG to open a preview at the

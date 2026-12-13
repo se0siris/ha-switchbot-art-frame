@@ -1,5 +1,6 @@
 """Config flow: pick an Art Frame already set up in SwitchBot Bluetooth, and
-optionally a SwitchBot account for uploading images without the app."""
+optionally a SwitchBot account for uploading images without the app. The frame's
+size and orientation are options, so they can be changed later."""
 
 from __future__ import annotations
 
@@ -8,10 +9,19 @@ from typing import Any
 
 import probatio as vol
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, CONF_TOKEN
+from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
@@ -19,11 +29,33 @@ from homeassistant.helpers.selector import (
 
 from .account import AccountError, AuthError, SwitchBotAccount
 from .const import (
+    CONF_ORIENTATION,
+    CONF_SIZE,
     CONF_SWITCHBOT_ENTRY_ID,
     DOMAIN,
     SWITCHBOT_ART_FRAME,
     SWITCHBOT_DOMAIN,
     SWITCHBOT_SENSOR_TYPE,
+)
+from .resize import DEFAULT_SIZE, ORIENTATIONS, PORTRAIT, SIZES
+
+FRAME_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_SIZE, default=DEFAULT_SIZE): SelectSelector(
+            SelectSelectorConfig(
+                # Labelled here, as translation keys can't contain a full stop.
+                options=[
+                    SelectOptionDict(value=size, label=f'{size}" ({short}×{long})')
+                    for size, (long, short) in SIZES.items()
+                ]
+            )
+        ),
+        vol.Required(CONF_ORIENTATION, default=PORTRAIT): SelectSelector(
+            SelectSelectorConfig(
+                options=list(ORIENTATIONS), translation_key="orientation"
+            )
+        ),
+    }
 )
 
 ACCOUNT_SCHEMA = vol.Schema(
@@ -54,6 +86,13 @@ class ArtFrameToolsConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         """Initialise."""
         self._core_id: str | None = None
+        self._frame_options: dict[str, Any] = {}
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> ArtFrameToolsOptionsFlow:
+        """Change the frame's size and orientation."""
+        return ArtFrameToolsOptionsFlow()
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -80,7 +119,7 @@ class ArtFrameToolsConfigFlow(ConfigFlow, domain=DOMAIN):
             core = self.hass.config_entries.async_get_known_entry(self._core_id)
             await self.async_set_unique_id(core.unique_id or self._core_id)
             self._abort_if_unique_id_configured()
-            return await self.async_step_account()
+            return await self.async_step_frame()
 
         return self.async_show_form(
             step_id="user",
@@ -88,6 +127,15 @@ class ArtFrameToolsConfigFlow(ConfigFlow, domain=DOMAIN):
                 {vol.Required(CONF_SWITCHBOT_ENTRY_ID): vol.In(available)}
             ),
         )
+
+    async def async_step_frame(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the frame's size and orientation, which it doesn't report."""
+        if user_input is not None:
+            self._frame_options = user_input
+            return await self.async_step_account()
+        return self.async_show_form(step_id="frame", data_schema=FRAME_SCHEMA)
 
     async def _async_login(
         self, core_id: str, user_input: dict[str, Any]
@@ -128,6 +176,7 @@ class ArtFrameToolsConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self.async_create_entry(
                     title=core.title,
                     data={CONF_SWITCHBOT_ENTRY_ID: self._core_id, **account},
+                    options=self._frame_options,
                 )
         return self.async_show_form(
             step_id="account",
@@ -184,4 +233,21 @@ class ArtFrameToolsConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=REAUTH_SCHEMA,
             description_placeholders={"email": email},
             errors=errors,
+        )
+
+
+class ArtFrameToolsOptionsFlow(OptionsFlowWithReload):
+    """Change the frame's size and orientation."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show the same form as setup, with the current settings."""
+        if user_input is not None:
+            return self.async_create_entry(data=user_input)
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                FRAME_SCHEMA, self.config_entry.options
+            ),
         )

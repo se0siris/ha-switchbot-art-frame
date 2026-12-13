@@ -41,12 +41,15 @@ async def fake_login(self, email, password):
     self._tokens = dict(TOKENS)
 
 
-async def _setup(hass: HomeAssistant, core_entry, **data) -> MockConfigEntry:
+async def _setup(
+    hass: HomeAssistant, core_entry, options=None, **data
+) -> MockConfigEntry:
     entry = MockConfigEntry(
         domain=DOMAIN,
         title=core_entry.title,
         unique_id=core_entry.unique_id,
         data={CONF_SWITCHBOT_ENTRY_ID: core_entry.entry_id, **data},
+        options=options or {},
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -79,12 +82,17 @@ async def test_config_flow(hass: HomeAssistant, core_entry) -> None:
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_SWITCHBOT_ENTRY_ID: core_entry.entry_id}
     )
+    assert result["step_id"] == "frame"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"size": "7.3", "orientation": "landscape"}
+    )
     assert result["step_id"] == "account"
     # Account left blank: created without one.
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Art Frame EEFF"
     assert result["data"] == {CONF_SWITCHBOT_ENTRY_ID: core_entry.entry_id}
+    assert result["options"] == {"size": "7.3", "orientation": "landscape"}
 
     # Second attempt: nothing left to add.
     result = await hass.config_entries.flow.async_init(
@@ -101,6 +109,7 @@ async def test_config_flow_with_account(hass: HomeAssistant, core_entry) -> None
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_SWITCHBOT_ENTRY_ID: core_entry.entry_id}
     )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     with patch(LOGIN, fake_login):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {"email": "a@b.c", "password": "wrong"}
@@ -120,6 +129,40 @@ async def test_config_flow_with_account(hass: HomeAssistant, core_entry) -> None
         "email": "a@b.c",
         "token": TOKENS,
     }
+    assert result["options"] == {"size": "13.3", "orientation": "portrait"}
+
+
+async def test_options_flow(hass: HomeAssistant, setup_entry) -> None:
+    """An entry from before the options existed, changed with Configure."""
+    attributes = hass.states.get(ENTITY_ID).attributes
+    assert attributes["frame_size"] == "13.3"
+    assert attributes["orientation"] == "portrait"
+
+    result = await hass.config_entries.options.async_init(setup_entry.entry_id)
+    assert result["step_id"] == "init"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"size": "31.5", "orientation": "landscape"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    attributes = hass.states.get(ENTITY_ID).attributes
+    assert attributes["frame_size"] == "31.5"
+    assert attributes["orientation"] == "landscape"
+
+
+async def test_frame_settings_while_unavailable(
+    hass: HomeAssistant, core_entry, art_frame_device
+) -> None:
+    """The card keeps its shape while the frame is out of range."""
+    options = {"size": "7.3", "orientation": "landscape"}
+    await _setup(hass, core_entry, options)
+    core_entry.runtime_data.available = False
+    _sensor_entity(hass).async_write_ha_state()
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == "unavailable"
+    assert "image_ids" not in state.attributes
+    assert state.attributes["frame_size"] == "7.3"
+    assert state.attributes["orientation"] == "landscape"
 
 
 async def test_reconfigure_adds_account(
@@ -145,13 +188,15 @@ async def test_reconfigure_adds_account(
 async def test_reconfigure_removes_account(
     hass: HomeAssistant, core_entry, art_frame_device
 ) -> None:
-    entry = await _setup(hass, core_entry, email="a@b.c", token=TOKENS)
+    options = {"size": "7.3", "orientation": "landscape"}
+    entry = await _setup(hass, core_entry, options, email="a@b.c", token=TOKENS)
     assert entry.runtime_data.account is not None
     result = await entry.start_reconfigure_flow(hass)
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["reason"] == "reconfigure_successful"
     await hass.async_block_till_done()
     assert entry.data == {CONF_SWITCHBOT_ENTRY_ID: core_entry.entry_id}
+    assert entry.options == options
     assert entry.runtime_data.account is None
 
 
