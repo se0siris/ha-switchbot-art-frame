@@ -371,6 +371,9 @@ It does what `show_image` does, so it needs the same SwitchBot Cloud
 integration and account. Anyone who can use the dashboard can send images, as
 long as their Home Assistant user may control the Local images sensor.
 
+To add it, edit a dashboard, select **Add card** and choose **SwitchBot Art
+Frame**. Its options can be set in the visual editor or in YAML:
+
 ```yaml
 type: custom:switchbot-art-frame-card
 entity: sensor.art_frame_eeff_local_images

@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from homeassistant.core import HomeAssistant
 
 from custom_components.switchbot_art_frame import CARD_URL, _async_register_card
+from custom_components.switchbot_art_frame.const import DOMAIN
 from custom_components.switchbot_art_frame.resize import SIZES
 
 CARD = (
@@ -43,6 +44,14 @@ def test_card_sizes_match_the_action() -> None:
     source = CARD.read_text(encoding="utf-8")
     sizes = re.findall(r'"([\d.]+)": \[(\d+), (\d+)\]', source)
     assert {size: (int(w), int(h)) for size, w, h in sizes} == SIZES
+
+
+def test_card_has_preview_and_visual_editor() -> None:
+    source = CARD.read_text(encoding="utf-8")
+    assert "preview: true" in source
+    assert "static getConfigForm()" in source
+    assert "getEntitySuggestion:" in source
+    assert f'const INTEGRATION = "{DOMAIN}";' in source
 
 
 async def test_card_skipped_without_frontend(hass: HomeAssistant) -> None:

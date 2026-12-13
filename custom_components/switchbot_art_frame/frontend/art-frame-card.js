@@ -16,6 +16,7 @@
  */
 
 const CARD_TAG = "switchbot-art-frame-card";
+const INTEGRATION = "switchbot_art_frame";
 const MAX_IMAGES = 10;
 // Screen resolution of each frame size (in inches), as [long side, short side].
 // The frame doesn't report its size in a form we can map yet, so it's set in
@@ -37,12 +38,74 @@ const UPLOAD_URL = "/api/switchbot_art_frame/show_image";
 const HINT =
   '<span class="hint">Choose an image <small>(PNG or JPEG)</small></span>';
 
+// The visual editor's fields, as [label, help text].
+const FIELDS = {
+  entity: ["Art Frame", "The frame's Local images sensor"],
+  title: ["Title", "The card's heading. Art Frame if not set"],
+  size: ["Screen size", "13.3\" if not set"],
+  orientation: ["Orientation", "How the frame is hung. Portrait if not set"],
+  fit: ["Image fit", "Can also be switched on the card. Fill if not set"],
+};
+
+// The integration's only entities are the Local images sensors. Going by the
+// integration finds them even if they've been renamed.
+const isArtFrame = (hass, entityId) => hass.entities[entityId]?.platform === INTEGRATION;
+
+// The config a new card starts with. The defaults are spelled out so that the
+// editor shows them as selected.
+const newConfig = (entity) => ({
+  entity,
+  size: DEFAULT_SIZE,
+  orientation: "portrait",
+  fit: "fill",
+});
+
 class SwitchBotArtFrameCard extends HTMLElement {
+  /** The config a new card starts with, also used for the card picker's preview. */
   static getStubConfig(hass) {
-    const entity = Object.keys(hass.states).find(
-      (id) => id.startsWith("sensor.") && id.endsWith("_local_images"),
-    );
-    return { entity: entity || "" };
+    return newConfig(Object.keys(hass.states).find((id) => isArtFrame(hass, id)) ?? "");
+  }
+
+  /** The visual editor, which HA builds from this. */
+  static getConfigForm() {
+    // Dropdowns, as HA's other select styles don't match the number that
+    // YAML makes of `size: 13.3` to its option.
+    const select = (name, options) => ({
+      name,
+      selector: {
+        select: {
+          mode: "dropdown",
+          options: options.map(([value, label]) => ({ value, label })),
+        },
+      },
+    });
+    return {
+      schema: [
+        {
+          name: "entity",
+          required: true,
+          selector: { entity: { filter: { integration: INTEGRATION, domain: "sensor" } } },
+        },
+        { name: "title", selector: { text: {} } },
+        select(
+          "size",
+          Object.entries(SIZES).map(([size, [long, short]]) => [
+            size,
+            `${size}" (${short}\u00d7${long})`,
+          ]),
+        ),
+        select("orientation", [
+          ["portrait", "Portrait"],
+          ["landscape", "Landscape"],
+        ]),
+        select("fit", [
+          ["fill", "Fill: crop to fill the frame"],
+          ["fit", "Fit: whole image, with white borders"],
+        ]),
+      ],
+      computeLabel: (field) => FIELDS[field.name]?.[0],
+      computeHelper: (field) => FIELDS[field.name]?.[1],
+    };
   }
 
   setConfig(config) {
@@ -341,5 +404,11 @@ if (!window.customCards.some((c) => c.type === CARD_TAG)) {
     type: CARD_TAG,
     name: "SwitchBot Art Frame",
     description: "Choose an image and show it on the Art Frame.",
+    preview: true,
+    // Offers the card when the sensor is chosen in the card picker.
+    getEntitySuggestion: (hass, entityId) =>
+      isArtFrame(hass, entityId)
+        ? { config: { type: `custom:${CARD_TAG}`, ...newConfig(entityId) } }
+        : null,
   });
 }
