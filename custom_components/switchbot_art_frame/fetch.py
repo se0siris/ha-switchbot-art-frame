@@ -28,16 +28,19 @@ class AddressNotAllowedError(FetchError):
 
 
 async def async_fetch(
-    session: aiohttp.ClientSession, address: str, max_bytes: int
+    session: aiohttp.ClientSession, address: str, max_bytes: int, encoded: bool = False
 ) -> bytes:
     """Return what's at a web address.
+
+    With `encoded`, the address is requested exactly as given. Otherwise it is
+    tidied first, which can change the query of a signed address.
 
     `session` must be Home Assistant's shared session: it refuses redirects
     from elsewhere to the Home Assistant machine, so only the first address is
     checked here.
     """
     try:
-        url = URL(address)
+        url = URL(address, encoded=encoded)
     except ValueError as err:
         raise AddressNotAllowedError("The image's web address isn't valid") from err
     if url.scheme not in ("http", "https") or not url.host:

@@ -222,6 +222,12 @@ class SwitchBotAccount:
         """Images the cloud holds for this frame, newest first."""
         result = await self._call(IMAGES_LIST_PATH, {})
         images = (result or {}).get("images") or []
+        # Not the whole records: their picture addresses include the frame's
+        # Bluetooth address and a signature that gives access to the file.
+        logged = ("id", "imageIndex", "status", "angle")
+        _LOGGER.debug(
+            "Cloud album: %s", [{key: img.get(key) for key in logged} for img in images]
+        )
         return sorted(images, key=lambda img: img.get("id", 0), reverse=True)
 
     async def async_delete_images(self, image_ids: list[int]) -> None:

@@ -40,6 +40,7 @@ from .const import (
 )
 from .fetch import AddressNotAllowedError, FetchError, async_fetch
 from .media import async_read_media, read_file
+from .picture import FramePictures, PictureError
 from .resize import DEFAULT_SIZE, PORTRAIT, WHITE, ImageFormatError, fit_image
 from .workflow import async_show_image
 
@@ -92,6 +93,12 @@ async def async_setup_entry(
                 coordinator,
                 core_device,
                 entry.runtime_data.account,
+                FramePictures(
+                    hass,
+                    entry.entry_id,
+                    entry.options.get(CONF_SIZE, DEFAULT_SIZE),
+                    lambda: entry.async_start_reauth(hass),
+                ),
                 entry.options.get(CONF_SIZE, DEFAULT_SIZE),
                 entry.options.get(CONF_ORIENTATION, PORTRAIT),
             )
@@ -112,7 +119,8 @@ class ArtFrameLocalImagesSensor(
         self,
         coordinator: SwitchbotDataUpdateCoordinator,
         core_device: dr.DeviceEntry | None,
-        account: SwitchBotAccount | None = None,
+        account: SwitchBotAccount | None,
+        pictures: FramePictures,
         size: str = DEFAULT_SIZE,
         orientation: str = PORTRAIT,
     ) -> None:
@@ -120,6 +128,7 @@ class ArtFrameLocalImagesSensor(
         super().__init__(coordinator)
         self._device = coordinator.device
         self._account = account
+        self._pictures = pictures
         self._size = size
         self._orientation = orientation
         self._attr_unique_id = f"{coordinator.base_unique_id}-local_images"
@@ -136,6 +145,8 @@ class ArtFrameLocalImagesSensor(
 
     @callback
     def _handle_device_update(self) -> None:
+        if (image_ids := self._image_ids()) is not None:
+            self._pictures.forget(image_ids)
         self.async_write_ha_state()
 
     def _image_ids(self) -> list[int] | None:
@@ -398,6 +409,14 @@ class ArtFrameLocalImagesSensor(
             image_url, image_path, image_data, media, resize, context
         )
         return await self.async_show_upload(parameter, make_room, show)
+
+    async def async_picture(self, image_id: int) -> bytes:
+        """Return a JPEG of an image on the frame, for the card."""
+        self._require_account()
+        image_ids = self._image_ids() or []
+        if image_id not in image_ids:
+            raise PictureError("it isn't on the frame")
+        return await self._pictures.async_get(self._account, image_id, image_ids)
 
     def _require_account(self) -> None:
         if self._account is None:

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 import hashlib
 import logging
 from pathlib import Path
+import shutil
 from typing import TYPE_CHECKING, Any
 
 from switchbot import SwitchbotArtFrame
@@ -25,6 +26,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .account import AccountError, AuthError, SwitchBotAccount
 from .const import CONF_SWITCHBOT_ENTRY_ID, DOMAIN
+from .picture import cache_folder
 from .services import async_setup_services
 
 _LOGGER = logging.getLogger(__name__)
@@ -57,18 +59,19 @@ CARD_URL = f"/{DOMAIN}/art-frame-card.js"
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register actions, and serve and load the dashboard card."""
     async_setup_services(hass)
-    _register_upload_view(hass)
+    _register_views(hass)
     await _async_register_card(hass)
     return True
 
 
-def _register_upload_view(hass: HomeAssistant) -> None:
-    """Add the endpoint the card uploads images to."""
+def _register_views(hass: HomeAssistant) -> None:
+    """Add the endpoints the card uses."""
     if "http" not in hass.config.components:
         return  # e.g. in tests
-    from .upload import ShowImageView  # noqa: PLC0415
+    from .upload import FramePictureView, ShowImageView  # noqa: PLC0415
 
     hass.http.register_view(ShowImageView())
+    hass.http.register_view(FramePictureView())
 
 
 async def _async_register_card(hass: HomeAssistant) -> None:
@@ -171,3 +174,9 @@ async def _async_replace_password(
 async def async_unload_entry(hass: HomeAssistant, entry: ArtFrameConfigEntry) -> bool:
     """Unload a config entry."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ArtFrameConfigEntry) -> None:
+    """Delete the frame's saved pictures."""
+    folder = cache_folder(hass, entry.entry_id)
+    await hass.async_add_executor_job(shutil.rmtree, folder, True)

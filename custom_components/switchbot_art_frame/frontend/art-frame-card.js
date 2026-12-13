@@ -11,9 +11,13 @@
  * the sensor's attributes. `size` and `orientation` in the card's config, from
  * before that was possible, still override them.
  *
- * The image is fitted to the frame in the browser and uploaded as a file to
+ * `show_frame_image: true` adds a picture of the image on display, which the
+ * integration fetches from the frame's SwitchBot album when the card asks.
+ * `frame_image_size` is small, medium or large.
+ *
+ * An image to send is fitted to the frame in the browser and uploaded as a file to
  * the integration's show_image endpoint, which does what the show_image action
- * does. Nothing is stored on HA, and the image doesn't go through the event
+ * does. The file isn't kept on HA, and the image doesn't go through the event
  * bus as action data.
  */
 
@@ -35,6 +39,12 @@ const JPEG_QUALITIES = [0.92, 0.85, 0.75, 0.65, 0.5, 0.4, 0.3];
 // (the integration's MAX_FILE_BYTES).
 const MAX_FILE_BYTES = 674_000;
 const UPLOAD_URL = "/api/switchbot_art_frame/show_image";
+const PICTURE_URL = "/api/switchbot_art_frame/frame_image";
+// Width of the picture of the image on display, as a fraction of the preview's.
+const PICTURE_SCALES = { small: 0.4, medium: 0.66, large: 1 };
+const DEFAULT_PICTURE_SIZE = "medium";
+// How long to wait before asking again for a picture that couldn't be had.
+const PICTURE_RETRY = 5 * 60_000;
 const HINT =
   '<span class="hint">Choose an image <small>(PNG or JPEG)</small></span>';
 
@@ -42,7 +52,12 @@ const HINT =
 const FIELDS = {
   entity: ["Art Frame", "The frame's Local images sensor"],
   title: ["Title", "The card's heading. Art Frame if not set"],
-  fit: ["Image fit", "Can also be switched on the card. Fill if not set"],
+  fit: ["Image fit", "How to fit images you send. Can also be switched on the card. Fill if not set"],
+  show_frame_image: [
+    "Show frame image",
+    "Shows the image on display, downloaded from SwitchBot. Needs a SwitchBot account",
+  ],
+  frame_image_size: ["Image size", "Medium if not set"],
 };
 
 // The integration's only entities are the Local images sensors. Going by the
@@ -81,6 +96,21 @@ class SwitchBotArtFrameCard extends HTMLElement {
             },
           },
         },
+        { name: "show_frame_image", selector: { boolean: {} } },
+        {
+          name: "frame_image_size",
+          visible: { field: "show_frame_image", value: true },
+          selector: {
+            select: {
+              mode: "dropdown",
+              options: [
+                { value: "small", label: "Small" },
+                { value: "medium", label: "Medium" },
+                { value: "large", label: "Large" },
+              ],
+            },
+          },
+        },
       ],
       computeLabel: (field) => FIELDS[field.name]?.[0],
       computeHelper: (field) => FIELDS[field.name]?.[1],
@@ -93,10 +123,16 @@ class SwitchBotArtFrameCard extends HTMLElement {
     if (config.size != null && !Object.hasOwn(SIZES, String(config.size))) {
       throw new Error(`size must be one of ${Object.keys(SIZES).join(", ")} (inches)`);
     }
-    this._config = { fit: "fill", ...config };
+    const pictureSize = config.frame_image_size ?? DEFAULT_PICTURE_SIZE;
+    if (!Object.hasOwn(PICTURE_SCALES, pictureSize)) {
+      throw new Error(
+        `frame_image_size must be one of ${Object.keys(PICTURE_SCALES).join(", ")}`,
+      );
+    }
+    this._config = { fit: "fill", ...config, frame_image_size: pictureSize };
     this._fit = this._config.fit;
     this._busy = false;
-    this._image = null;
+    this._setImage(null);
     if (this._root) this._render();
   }
 
@@ -105,10 +141,21 @@ class SwitchBotArtFrameCard extends HTMLElement {
     if (!this._root) this._render();
     this._updateCount();
     this._updateShape();
+    this._updatePicture();
+  }
+
+  connectedCallback() {
+    this._updatePicture();
+  }
+
+  disconnectedCallback() {
+    this._resetPicture();
   }
 
   getCardSize() {
-    return this._image ? 9 : 2;
+    if (this._image) return 9;
+    if (!this._config.show_frame_image) return 2;
+    return 2 + Math.ceil(7 * PICTURE_SCALES[this._config.frame_image_size]);
   }
 
   /** The frame's resolution as it's mounted, as [width, height]. */
@@ -121,6 +168,7 @@ class SwitchBotArtFrameCard extends HTMLElement {
   }
 
   _render() {
+    this._resetPicture();
     if (!this._root) this._root = this.attachShadow({ mode: "open" });
     this._root.innerHTML = `
       <style>
@@ -138,9 +186,22 @@ class SwitchBotArtFrameCard extends HTMLElement {
           color: var(--secondary-text-color); text-align: center; padding: 12px;
           font: inherit;
         }
+        /* The card's width, or less if that would make it over 60% of the window's height. */
         .pick.has-image {
-          aspect-ratio: var(--frame-shape); max-height: 60vh; border-style: solid; padding: 0;
+          width: min(100%, 60vh * var(--frame-shape)); aspect-ratio: var(--frame-shape);
+          margin-left: auto; margin-right: auto; border-style: solid; padding: 0;
         }
+        .frame { display: none; margin-top: 12px; }
+        .frame.shown { display: block; }
+        .picture {
+          width: calc(var(--picture-scale) * min(100%, 60vh * var(--frame-shape)));
+          aspect-ratio: var(--frame-shape); margin: 0 auto; overflow: hidden;
+          border-radius: 12px; background: var(--secondary-background-color);
+        }
+        .picture img { width: 100%; height: 100%; display: block; object-fit: contain; }
+        .picture.loading img { opacity: 0.4; }
+        .picture[hidden], .picture img[hidden], .note[hidden] { display: none; }
+        .note { font-size: 0.9em; color: var(--secondary-text-color); }
         .pick canvas { width: 100%; height: 100%; display: block; }
         .pick[disabled] { cursor: progress; }
         .controls { display: none; gap: 8px; margin-top: 12px; align-items: center; }
@@ -168,6 +229,10 @@ class SwitchBotArtFrameCard extends HTMLElement {
           <div class="title"></div>
           <div class="count"></div>
         </div>
+        <div class="frame">
+          <div class="picture"><img alt="The image on the frame" hidden></div>
+          <div class="note" hidden></div>
+        </div>
         <button class="pick" type="button" aria-label="Choose an image">${HINT}</button>
         <input type="file" accept="image/png,image/jpeg">
         <div class="controls">
@@ -185,6 +250,11 @@ class SwitchBotArtFrameCard extends HTMLElement {
     // Config values are set as text so that values containing markup are not parsed as HTML.
     $(".title").textContent = this._config.title ?? "Art Frame";
     this._els = {
+      card: $("ha-card"),
+      frame: $(".frame"),
+      picture: $(".picture"),
+      img: $(".picture img"),
+      note: $(".note"),
       count: $(".count"),
       pick: $(".pick"),
       input: $("input"),
@@ -208,10 +278,88 @@ class SwitchBotArtFrameCard extends HTMLElement {
         this._sync();
       });
     }
+    this._els.card.style.setProperty(
+      "--picture-scale",
+      PICTURE_SCALES[this._config.frame_image_size],
+    );
     this._shape = null;
     this._sync();
     this._updateCount();
     this._updateShape();
+    this._updatePicture();
+  }
+
+  /** Show the image on display, if the card is set to, asking only when it changes. */
+  _updatePicture() {
+    if (!this._els || !this._hass || !this._config.show_frame_image || !this.isConnected) {
+      return;
+    }
+    const st = this._hass.states[this._config.entity];
+    const id = st?.attributes.current_image_id;
+    let problem = null;
+    if (!st) problem = "Entity not found";
+    else if (st.state === "unavailable") problem = "The frame is unavailable";
+    // What the frame says when the image on display was deleted from it.
+    else if (id === 0) problem = "The image on display is no longer stored on the frame";
+    else if (!id) problem = "The frame's current image isn't known";
+    const wanted = problem ?? id;
+    if (wanted === this._wanted) return;
+    this._wanted = wanted;
+    clearTimeout(this._pictureRetry);
+    this._pictureRequest = null;
+    if (problem) this._showPicture(null, problem);
+    else this._loadPicture(id);
+  }
+
+  async _loadPicture(id) {
+    const request = {};
+    this._pictureRequest = request; // a reply to an earlier one is ignored
+    const { picture, note } = this._els;
+    picture.hidden = false;
+    picture.classList.add("loading");
+    note.hidden = true;
+    let url = null;
+    let problem = "";
+    try {
+      const query = new URLSearchParams({ entity_id: this._config.entity, image_id: id });
+      const resp = await this._hass.fetchWithAuth(`${PICTURE_URL}?${query}`);
+      if (resp.ok) {
+        url = URL.createObjectURL(await resp.blob());
+      } else {
+        const body = await resp.json().catch(() => ({}));
+        problem = body.message ?? `HTTP ${resp.status}`;
+      }
+    } catch (err) {
+      problem = err?.message ?? String(err);
+    }
+    if (request !== this._pictureRequest) {
+      if (url) URL.revokeObjectURL(url);
+      return;
+    }
+    this._showPicture(url, url ? "" : `No picture: ${problem}`);
+    if (!url) this._pictureRetry = setTimeout(() => this._loadPicture(id), PICTURE_RETRY);
+  }
+
+  /** Show a picture, or a note saying why there isn't one. */
+  _showPicture(url, text) {
+    if (this._pictureUrl) URL.revokeObjectURL(this._pictureUrl);
+    this._pictureUrl = url;
+    const { picture, img, note } = this._els;
+    if (url) img.src = url;
+    else img.removeAttribute("src");
+    img.hidden = !url;
+    picture.hidden = !url;
+    picture.classList.remove("loading");
+    note.textContent = text;
+    note.hidden = !text;
+  }
+
+  /** Let go of the picture, so that the next update asks for it again. */
+  _resetPicture() {
+    clearTimeout(this._pictureRetry);
+    this._pictureRequest = null;
+    this._wanted = undefined;
+    if (this._els) this._showPicture(null, "");
   }
 
   /** Follow the frame's size and orientation, redrawing any picked image. */
@@ -220,7 +368,7 @@ class SwitchBotArtFrameCard extends HTMLElement {
     // Leave an image that's being sent alone; the next update catches up.
     if (this._busy || shape === this._shape) return;
     this._shape = shape;
-    this._els.pick.style.setProperty("--frame-shape", shape);
+    this._els.card.style.setProperty("--frame-shape", shape);
     this._draw();
   }
 
@@ -244,7 +392,7 @@ class SwitchBotArtFrameCard extends HTMLElement {
   }
 
   _sync() {
-    const { pick, controls, cancel, send, fitButtons } = this._els;
+    const { frame, pick, controls, cancel, send, fitButtons } = this._els;
     for (const b of fitButtons) {
       b.classList.toggle("on", b.dataset.fit === this._fit);
       b.disabled = this._busy;
@@ -253,15 +401,23 @@ class SwitchBotArtFrameCard extends HTMLElement {
     // Idle, the card is just a "Choose an image" bar; the preview and its
     // controls appear once an image is picked.
     pick.classList.toggle("has-image", !!this._image);
+    frame.classList.toggle("shown", !!this._config.show_frame_image && !this._image);
     controls.classList.toggle("shown", !!this._image);
     cancel.disabled = this._busy;
     send.disabled = this._busy || !this._image;
     send.textContent = this._busy ? "Sending\u2026" : "Show on frame";
   }
 
+  /** Keep a newly picked image, or null. A large photo takes tens of megabytes
+   *  once decoded, so the last one is released rather than left to the browser. */
+  _setImage(image) {
+    this._image?.close();
+    this._image = image;
+  }
+
   /** Drop the picked image and collapse back to the "Choose an image" bar. */
   _clear() {
-    this._image = null;
+    this._setImage(null);
     this._els.pick.innerHTML = HINT;
     this._sync();
   }
@@ -278,7 +434,7 @@ class SwitchBotArtFrameCard extends HTMLElement {
       return;
     }
     try {
-      this._image = await createImageBitmap(file, { imageOrientation: "from-image" });
+      this._setImage(await createImageBitmap(file, { imageOrientation: "from-image" }));
     } catch (err) {
       this._status(`Couldn't read that image: ${err.message ?? err}`, "error");
       return;

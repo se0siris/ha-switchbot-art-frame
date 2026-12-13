@@ -46,6 +46,14 @@ FORMATS = ("PNG", "JPEG", "WEBP", "AVIF", "GIF", "BMP")
 # 64 MP is above what most phones produce, and takes up to 256 MB to decode.
 MAX_PIXELS = 64_000_000
 
+# How to turn a picture upright, by the clockwise angle it needs. (Pillow's are
+# anticlockwise.)
+TURNS = {
+    90: Image.Transpose.ROTATE_270,
+    180: Image.Transpose.ROTATE_180,
+    270: Image.Transpose.ROTATE_90,
+}
+
 # JPEG qualities to try, best first, when the PNG is too large to send.
 JPEG_QUALITIES = (92, 85, 75, 65, 50, 40, 30)
 
@@ -80,6 +88,30 @@ def fit_image(
             "GIF or BMP)"
         ) from err
     return _encode(image, max_bytes)
+
+
+def turn_upright(raw: bytes, angle: object) -> bytes:
+    """Turn one of SwitchBot's pictures clockwise by `angle`; return a JPEG.
+
+    SwitchBot stores pictures the way the panel is built, so those for a frame
+    mounted in landscape are on their side. An angle that isn't a quarter turn
+    is ignored.
+    """
+    turn = TURNS.get(angle % 360) if isinstance(angle, int) else None
+    try:
+        with Image.open(io.BytesIO(raw), formats=FORMATS) as source:
+            if source.width * source.height > MAX_PIXELS:
+                raise _too_many_pixels()
+            if turn is None and source.format == "JPEG":
+                return raw
+            image = source.convert("RGB")
+    except Image.DecompressionBombError as err:
+        raise _too_many_pixels() from err
+    except (OSError, SyntaxError, ValueError) as err:
+        raise ImageFormatError("The picture couldn't be read") from err
+    if turn is not None:
+        image = image.transpose(turn)
+    return _save(image, "JPEG", quality=90)
 
 
 def _too_many_pixels() -> ImageFormatError:

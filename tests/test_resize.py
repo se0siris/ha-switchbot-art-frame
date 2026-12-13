@@ -2,11 +2,15 @@
 
 import io
 
-from PIL import Image, ImageCms
+from PIL import Image, ImageCms, ImageColor
 import pytest
 
 from custom_components.switchbot_art_frame import resize
-from custom_components.switchbot_art_frame.resize import ImageFormatError, fit_image
+from custom_components.switchbot_art_frame.resize import (
+    ImageFormatError,
+    fit_image,
+    turn_upright,
+)
 
 MAX_BYTES = 674_000
 RED, BLUE, WHITE = (255, 0, 0), (0, 0, 255), (255, 255, 255)
@@ -195,3 +199,30 @@ def test_too_many_pixels(monkeypatch, side) -> None:
 def test_unreadable(raw) -> None:
     with pytest.raises(ImageFormatError, match="couldn't be read"):
         fit_image(raw, "fit", MAX_BYTES)
+
+
+@pytest.mark.parametrize(
+    ("angle", "top_left"),
+    [(0, "red"), (90, "blue"), (180, "white"), (270, "lime"), (-90, "lime")],
+)
+def test_turn_upright(angle, top_left) -> None:
+    """Turned clockwise: at 90 degrees the bottom left corner ends up top left."""
+    image = Image.new("RGB", (40, 60))
+    corners = {(0, 0): "red", (20, 0): "lime", (0, 30): "blue", (20, 30): "white"}
+    for corner, colour in corners.items():
+        image.paste(colour, (*corner, corner[0] + 20, corner[1] + 30))
+    turned = Image.open(io.BytesIO(turn_upright(encode(image, "PNG"), angle)))
+    assert turned.format == "JPEG"
+    assert turned.size == ((60, 40) if angle % 180 else (40, 60))
+    assert near(turned.getpixel((5, 5)), ImageColor.getrgb(top_left))
+
+
+@pytest.mark.parametrize("angle", [0, 360, 45, None, "90"])
+def test_turn_upright_leaves_jpeg_alone(angle) -> None:
+    raw = encode(Image.new("RGB", (40, 60), RED), "JPEG")
+    assert turn_upright(raw, angle) is raw
+
+
+def test_turn_upright_unreadable() -> None:
+    with pytest.raises(ImageFormatError):
+        turn_upright(b"<Error>AccessDenied</Error>", 90)

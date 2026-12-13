@@ -395,7 +395,11 @@ Options:
 - `entity` (required): the frame's Local images sensor;
 - `fit`: `fill` (default; crops the image to fill the frame) or `fit` (shows
   the whole image with white borders). This can also be switched on the card;
-- `title`: the card's heading (default "Art Frame").
+- `title`: the card's heading (default "Art Frame");
+- `show_frame_image`: `true` to show a picture of the image on display
+  (default `false`). See [Showing the current image](#showing-the-current-image);
+- `frame_image_size`: that picture's size: `small`, `medium` (default) or
+  `large`.
 
 The card uses the [size and orientation](#size-and-orientation) set for the
 frame. `size` (`13.3`, `7.3` or `31.5`) and `orientation` (`portrait` or
@@ -413,8 +417,34 @@ still doesn't fit is refused with an error. Sending takes about a minute.
 
 The card uploads the image to the integration as a file (to
 `/api/switchbot_art_frame/show_image`) rather than calling `show_image`, so
-the image isn't passed around as action data and nothing is kept on Home
+the image isn't passed around as action data, and the file isn't kept on Home
 Assistant.
+
+### Showing the current image
+
+With **Show frame image** on (`show_frame_image: true`), the card shows the
+image on display and changes with it, whether it was changed from Home
+Assistant, the SwitchBot app or the frame itself. This needs a
+[SwitchBot account](#switchbot-account-optional): the frame can't send its
+images back over Bluetooth, so the picture comes from the frame's album in
+SwitchBot's cloud. It is SwitchBot's copy of the image, before the frame
+reduces it to its ink colours.
+
+If you change the image in the SwitchBot app, close the app afterwards: the
+card may not update while the app is still connected to the frame.
+
+If the picture is upside down, check the frame's size in the integration's
+settings, as the sizes store their pictures differently.
+
+A picture is downloaded the first time a card asks for it, then kept in
+`.cache/switchbot_art_frame` in Home Assistant's config folder, which backups
+leave out. It is deleted after its image leaves the frame, or when the
+integration's entry is removed. Turning the option off doesn't delete pictures
+already saved. If no card has the option on, nothing is downloaded.
+
+When there's no picture to show, the card says why. If SwitchBot can't be
+reached, the integration waits five minutes before trying again, and longer
+after each further failure, up to an hour.
 
 ## How it works
 
@@ -426,7 +456,9 @@ The integration uses three channels:
   uploading an image (`uploadImage`, with an image URL or base64 data).
 - **SwitchBot's private app API**, with the optional account: listing and
   deleting entries in the frame's cloud album, which is how `show_image`
-  finds the ID SwitchBot assigned to an upload.
+  finds the ID SwitchBot assigned to an upload, and how the card finds the
+  picture of the image on display. The pictures themselves are downloaded from
+  SwitchBot's storage (Amazon S3), at addresses the album gives.
 
 The Bluetooth commands were captured from the SwitchBot app with an Android
 Bluetooth HCI snoop log and decrypted with the frame's key:
@@ -445,7 +477,8 @@ logging in at `account.api.switchbot.net`) all take `deviceID` (the frame's
 MAC address) and `groupID` (its SwitchBot home):
 
 ```
-device/artframe/api/v1/images/list          album: id, imageIndex, status (0 pending, 1 synced)
+device/artframe/api/v1/images/list          album: id, imageIndex, status (0 pending, 1 synced),
+                                            mainImageUrl, angle (to turn it upright: clockwise, or anticlockwise for 7.3")
 device/artframe/api/v1/images/delete        {imageIndexList, deleteAll}
 productbiz/v1/slideshow/syncDeletedImages   {imageIndexes, deleteAll}
 ```

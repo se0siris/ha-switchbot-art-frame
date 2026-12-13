@@ -135,6 +135,29 @@ async def test_list_images_newest_first(hass: HomeAssistant, aioclient_mock) -> 
     assert body == {"deviceID": "AABBCCDDEEFF", "groupID": GROUP}
 
 
+async def test_album_log_leaves_out_addresses(
+    hass: HomeAssistant, aioclient_mock, caplog
+) -> None:
+    """The debug log has what's needed to work out a picture problem, and no more."""
+    mock_frame_lookup(aioclient_mock)
+    record = {
+        "id": 7,
+        "imageIndex": 0x10,
+        "status": 1,
+        "angle": 90,
+        "mainImageUrl": "https://example.com/AABBCCDDEEFF/a.jpg?Signature=secret",
+    }
+    aioclient_mock.post(
+        f"{WONDER}/device/artframe/api/v1/images/list",
+        json={"resultCode": 100, "data": {"images": [record]}, "message": ""},
+    )
+    with caplog.at_level("DEBUG", "custom_components.switchbot_art_frame"):
+        assert await account(hass).async_list_images() == [record]
+    logged = "[{'id': 7, 'imageIndex': 16, 'status': 1, 'angle': 90}]"
+    assert f"Cloud album: {logged}" in caplog.text
+    assert "example.com" not in caplog.text
+
+
 async def test_list_images_error(hass: HomeAssistant, aioclient_mock) -> None:
     mock_frame_lookup(aioclient_mock)
     aioclient_mock.post(
