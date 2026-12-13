@@ -22,7 +22,7 @@
       },
       "account": {
         "title": "SwitchBot account (optional)",
-        "description": "Needed only for Show image, which puts new images on the frame without the SwitchBot app, and to keep SwitchBot's cloud album in step when images are deleted. Uses SwitchBot's private app API (as PySwitchbot does to get encryption keys); it isn't officially supported and could change. Google or Apple sign-in accounts won't work. The password isn't stored: Home Assistant keeps a session token instead, and asks for the password again if SwitchBot ends the session. Leave blank to skip.",
+        "description": "Needed only to put new images on the frame without the SwitchBot app (Show image and the dashboard card), to show the frame's current image on the card, and to keep SwitchBot's cloud album in step when images are deleted. Uses SwitchBot's private app API (as PySwitchbot does to get encryption keys); it isn't officially supported and could change. Google or Apple sign-in accounts won't work. The password isn't stored: Home Assistant keeps a session token instead, and asks for the password again if SwitchBot ends the session. Leave blank to skip.",
         "data": {
           "email": "Email",
           "password": "Password"
@@ -30,7 +30,7 @@
       },
       "reconfigure": {
         "title": "SwitchBot account",
-        "description": "Add, change or remove (leave both blank) the SwitchBot account used for Show image and for deleting images from SwitchBot's cloud album.",
+        "description": "Add, change or remove (leave both blank) the SwitchBot account used for Show image and the dashboard card, and for deleting images from SwitchBot's cloud album.",
         "data": {
           "email": "Email",
           "password": "Password"

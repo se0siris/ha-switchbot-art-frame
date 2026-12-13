@@ -55,12 +55,14 @@ image storage. Reports from owners are welcome in the
   and RP2040 boards; BK72xx and LN882x boards only relay advertisements, so
   they can't be used to send commands to the frame.
 - **SwitchBot Cloud** (the core `switchbot_cloud` integration), set up with
-  your SwitchBot API token and secret. Needed for `show_image`, `upload_image` and the
-  dashboard card, because new images are uploaded through it.
+  your SwitchBot API token and secret. Needed for `show_image`, `upload_image` and
+  sending images from the dashboard card, because new images are uploaded
+  through it.
 - **A SwitchBot account** with an email and password (accounts that sign in
   with Google or Apple won't work), added to this integration. Needed for
-  `show_image` and the dashboard card, and to remove deleted images from
-  SwitchBot's cloud album. See [SwitchBot account](#switchbot-account-optional).
+  `show_image` and the dashboard card, including its picture of the current
+  image, and to remove deleted images from SwitchBot's cloud album. See
+  [SwitchBot account](#switchbot-account-optional).
 
 | Feature                     | SwitchBot Bluetooth | SwitchBot Cloud | Account  |
 |-----------------------------|:-------------------:|:---------------:|:--------:|
@@ -68,7 +70,9 @@ image storage. Reports from owners are welcome in the
 | `delete_image`              |         yes         |                 | optional |
 | `download_image`            |         yes         |                 |          |
 | `upload_image`              |         yes         |       yes       |          |
-| `show_image`, card          |         yes         |       yes       |   yes    |
+| `show_image`                |         yes         |       yes       |   yes    |
+| Card: send an image         |         yes         |       yes       |   yes    |
+| Card: show current image    |         yes         |                 |   yes    |
 
 ## Install
 
@@ -131,11 +135,12 @@ session tokens, which are stored in Home Assistant's config like other
 integrations' tokens and renewed automatically (SwitchBot's access tokens last
 two hours, the refresh token 30 days). If SwitchBot ends the session, Home
 Assistant shows a **Re-authenticate** prompt under Settings → Devices &
-services asking for the password again. Until then `show_image` fails and
-`delete_image` deletes only from the frame. Updating from version 0.5 or
-earlier swaps a stored password for tokens the first time the integration
-starts and can reach SwitchBot. If SwitchBot refuses the password, it is
-removed and Home Assistant asks for it again.
+services asking for the password again. Until then `show_image` and sending
+from the card fail, `delete_image` deletes only from the frame, and the card
+shows the current image only if its picture is already saved. Updating from
+version 0.5 or earlier swaps a stored password for tokens the first time the
+integration starts and can reach SwitchBot. If SwitchBot refuses the password,
+it is removed and Home Assistant asks for it again.
 
 The account is used with SwitchBot's private app API (the one PySwitchbot uses
 to fetch encryption keys), found by reading the SwitchBot app's Art Frame
@@ -434,7 +439,10 @@ If you change the image in the SwitchBot app, close the app afterwards: the
 card may not update while the app is still connected to the frame.
 
 If the picture is upside down, check the frame's size in the integration's
-settings, as the sizes store their pictures differently.
+settings, as the sizes store their pictures differently. The direction for
+31.5" frames in landscape is an assumption. If yours is set to the right size
+and the picture is still upside down, please
+[open an issue](https://github.com/se0siris/ha-switchbot-art-frame/issues).
 
 A picture is downloaded the first time a card asks for it, then kept in
 `.cache/switchbot_art_frame` in Home Assistant's config folder, which backups
