@@ -16,9 +16,10 @@ from homeassistant.components.bluetooth.passive_update_coordinator import (
     PassiveBluetoothCoordinatorEntity,
 )
 from homeassistant.components.sensor import SensorEntity
-from homeassistant.core import HomeAssistant, ServiceResponse, callback
+from homeassistant.core import Context, HomeAssistant, ServiceResponse, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .account import AccountError, AuthError, SwitchBotAccount, describe
@@ -31,6 +32,9 @@ from .art_frame import (
     stored_images,
 )
 from .const import CONF_SWITCHBOT_ENTRY_ID, MAX_LOCAL_IMAGES, SWITCHBOT_CLOUD_DOMAIN
+from .fetch import AddressNotAllowedError, FetchError, async_fetch
+from .media import async_read_media, read_file
+from .resize import DEFAULT_SIZE, PORTRAIT, WHITE, ImageFormatError, fit_image
 from .workflow import async_show_image
 
 FRAME_ERRORS = (ArtFrameError, SwitchbotOperationError, BleakError)
@@ -43,6 +47,11 @@ REAUTH_NEEDED = (
 # SwitchBot's upload endpoint returns 413 for large bodies. The limit isn't
 # documented; the error comes from Fastify, whose default is 1 MiB.
 MAX_BASE64_CHARS = 900_000
+# The largest file that fits that as a data URI (base64 is a third larger, plus
+# the "data:image/jpeg;base64," prefix). The card stays under it too.
+MAX_FILE_BYTES = (MAX_BASE64_CHARS - 23) * 3 // 4
+# The largest image show_image reads, as resizing can make it small enough.
+MAX_SOURCE_BYTES = 30 * 1024 * 1024
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -251,44 +260,116 @@ class ArtFrameLocalImagesSensor(
         image_url: str | None,
         image_path: str | None,
         image_data: str | None,
+        media: dict[str, Any] | None,
+        resize: dict[str, str] | None,
+        context: Context | None,
     ) -> dict[str, str]:
-        """Turn the action's image source into Cloud API upload parameters."""
-        if image_url:
-            return {"imageUrl": image_url}
-        if image_path:
-            if not self.hass.config.is_allowed_path(image_path):
-                raise ServiceValidationError(
-                    f"{image_path} is not in a folder Home Assistant may read "
-                    "(see allowlist_external_dirs)"
-                )
-            try:
-                raw = await self.hass.async_add_executor_job(
-                    Path(image_path).read_bytes
-                )
-            except OSError as err:
-                raise ServiceValidationError(f"Can't read {image_path}: {err}") from err
-            return {"imageBase64": to_data_uri(raw)}
-        if image_data:
-            if image_data.startswith("data:"):
+        """Turn the action's image source into Cloud API upload parameters.
+
+        `resize` is fit_image's options, or None to send the image as it is.
+        """
+        if resize is None:
+            # SwitchBot fetches the URL itself.
+            if image_url:
+                return {"imageUrl": image_url}
+            if image_data and image_data.startswith("data:"):
                 return {"imageBase64": image_data}
-            try:
-                raw = base64.b64decode(image_data, validate=True)
-            except binascii.Error as err:
-                raise ServiceValidationError("image_data is not valid base64") from err
-            return {"imageBase64": to_data_uri(raw)}
-        raise ServiceValidationError("Give one of image_url, image_path or image_data")
+
+        if image_url:
+            return await self._async_fetched_parameter(image_url, resize)
+        if image_path:
+            raw = await self._async_read_path(image_path)
+        elif image_data:
+            raw = _decode_image_data(image_data)
+        elif media:
+            found = await async_read_media(
+                self.hass, media["media_content_id"], context, MAX_SOURCE_BYTES
+            )
+            if isinstance(found, str):
+                return await self._async_fetched_parameter(found, resize)
+            raw = found
+        else:
+            raise ServiceValidationError(
+                "Give one of image_url, image_path, image_data or media"
+            )
+        try:
+            return await self._async_inline_parameter(raw, resize)
+        except ImageFormatError as err:
+            raise ServiceValidationError(str(err)) from err
+
+    async def _async_inline_parameter(
+        self, raw: bytes, resize: dict[str, str] | None
+    ) -> dict[str, str]:
+        """Upload parameters that carry the image itself, resized if asked."""
+        if resize is not None:
+            raw = await self.hass.async_add_executor_job(
+                lambda: fit_image(raw, max_bytes=MAX_FILE_BYTES, **resize)
+            )
+        return {"imageBase64": to_data_uri(raw)}
+
+    async def _async_fetched_parameter(
+        self, url: str, resize: dict[str, str] | None
+    ) -> dict[str, str]:
+        """Upload parameters for an image Home Assistant fetches itself."""
+        try:
+            raw = await async_fetch(
+                async_get_clientsession(self.hass), url, MAX_SOURCE_BYTES
+            )
+            return await self._async_inline_parameter(raw, resize)
+        except AddressNotAllowedError as err:
+            raise ServiceValidationError(str(err)) from err
+        except (FetchError, ImageFormatError, ServiceValidationError) as err:
+            # One message for all of these, so that it doesn't reveal whether
+            # something answered at that address (see fetch.py).
+            _LOGGER.debug("Couldn't use the fetched image: %s", err)
+            raise HomeAssistantError(
+                "Couldn't fetch a usable image from that web address (debug "
+                "logging for this integration shows why)"
+            ) from None
+
+    async def _async_read_path(self, image_path: str) -> bytes:
+        """Read image_path, if Home Assistant may."""
+        if not self.hass.config.is_allowed_path(image_path):
+            raise ServiceValidationError(
+                f"{image_path} is not in a folder Home Assistant may read "
+                "(see allowlist_external_dirs)"
+            )
+        return await self.hass.async_add_executor_job(
+            read_file, Path(image_path), MAX_SOURCE_BYTES
+        )
 
     async def async_show_image(
         self,
         image_url: str | None = None,
         image_path: str | None = None,
         image_data: str | None = None,
+        media: dict[str, Any] | None = None,
+        fit: str | None = None,
+        size: str | None = None,
+        orientation: str | None = None,
+        background: str | None = None,
         make_room: bool = True,
         show: bool = True,
+        context: Context | None = None,
     ) -> ServiceResponse:
         """Handle the show_image action: the whole upload, no app."""
         self._require_account()
-        parameter = await self._async_image_parameter(image_url, image_path, image_data)
+        resize = None
+        if fit:
+            resize = {
+                "fit": fit,
+                "size": size or DEFAULT_SIZE,
+                "orientation": orientation or PORTRAIT,
+                "background": background or WHITE,
+            }
+        elif size or orientation or background:
+            raise ServiceValidationError(
+                "size, orientation and background only apply when resizing: set "
+                "fit to fill or fit as well"
+            )
+        parameter = await self._async_image_parameter(
+            image_url, image_path, image_data, media, resize, context
+        )
         return await self.async_show_upload(parameter, make_room, show)
 
     def _require_account(self) -> None:
@@ -309,7 +390,7 @@ class ArtFrameLocalImagesSensor(
         if len(parameter.get("imageBase64", "")) > MAX_BASE64_CHARS:
             raise ServiceValidationError(
                 "The image is too large for SwitchBot's upload (keep it under "
-                "about 650 KB; a JPEG of 1200x1600 or smaller usually is)"
+                "about 650 KB, or set show_image's fit option to resize it)"
             )
         try:
             response = await async_show_image(
@@ -334,6 +415,18 @@ class ArtFrameLocalImagesSensor(
         return response
 
 
+def _decode_image_data(image_data: str) -> bytes:
+    """Decode image_data: base64, optionally as a data: URI."""
+    if image_data.startswith("data:"):
+        header, _, image_data = image_data.partition(",")
+        if not header.endswith(";base64"):
+            raise ServiceValidationError("image_data must be a base64 data: URI")
+    try:
+        return base64.b64decode(image_data, validate=True)
+    except binascii.Error as err:
+        raise ServiceValidationError("image_data is not valid base64") from err
+
+
 def to_data_uri(raw: bytes) -> str:
     """Wrap image bytes as a data URI, detecting PNG or JPEG."""
     if raw.startswith(b"\x89PNG"):
@@ -341,5 +434,8 @@ def to_data_uri(raw: bytes) -> str:
     elif raw.startswith(b"\xff\xd8"):
         mime = "image/jpeg"
     else:
-        raise ServiceValidationError("The image must be a PNG or JPEG")
+        raise ServiceValidationError(
+            "The image must be a PNG or JPEG (show_image's fit option converts "
+            "other formats)"
+        )
     return f"data:{mime};base64,{base64.b64encode(raw).decode()}"

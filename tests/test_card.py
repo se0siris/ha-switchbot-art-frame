@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from homeassistant.core import HomeAssistant
 
 from custom_components.switchbot_art_frame import CARD_URL, _async_register_card
+from custom_components.switchbot_art_frame.resize import SIZES
 
 CARD = (
     Path(__file__).parents[1]
@@ -36,6 +37,12 @@ def test_card_keeps_config_out_of_html() -> None:
     for template in templates:
         assert "_config" not in template
     assert '$(".title").textContent = this._config.title' in source
+
+
+def test_card_sizes_match_the_action() -> None:
+    source = CARD.read_text(encoding="utf-8")
+    sizes = re.findall(r'"([\d.]+)": \[(\d+), (\d+)\]', source)
+    assert {size: (int(w), int(h)) for size, w, h in sizes} == SIZES
 
 
 async def test_card_skipped_without_frontend(hass: HomeAssistant) -> None:

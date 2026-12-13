@@ -24,14 +24,11 @@ from homeassistant.exceptions import (
 from homeassistant.helpers import entity_platform
 
 from .const import DOMAIN
-from .sensor import MAX_BASE64_CHARS, ArtFrameLocalImagesSensor, to_data_uri
+from .sensor import MAX_FILE_BYTES, ArtFrameLocalImagesSensor, to_data_uri
 
 _LOGGER = logging.getLogger(__name__)
 
 UPLOAD_URL = f"/api/{DOMAIN}/show_image"
-# The largest file that fits SwitchBot's upload as a base64 data URI (a third
-# larger, plus the "data:image/jpeg;base64," prefix). The card stays under it.
-MAX_FILE_BYTES = (MAX_BASE64_CHARS - 23) * 3 // 4
 
 
 class ShowImageView(HomeAssistantView):

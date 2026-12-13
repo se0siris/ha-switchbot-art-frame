@@ -23,14 +23,12 @@ The first-generation SwitchBot AI Art Frame, which comes in three sizes:
 | Size  | Resolution | Status                                                |
 |-------|:----------:|-------------------------------------------------------|
 | 13.3" | 1200×1600  | Tested                                                |
-| 7.3"  |  800×480   | Untested; the actions should work, but see below      |
+| 7.3"  |  800×480   | Tested                                                |
 | 31.5" | 2560×1440  | Untested; the actions should work, but see below      |
 
-The examples in this README size images for the 13.3" frame (1200×1600). On
-the other sizes, scale images to that frame's resolution yourself; how a frame
-shows an image of the wrong size hasn't been tested. The dashboard card sizes
-images for any of the three once its `size` option is set (see
-[Dashboard card](#dashboard-card)), though only the 13.3" has been tried.
+The examples in this README are for the 13.3" frame (1200×1600). `show_image`
+(with its `fit` field) and the dashboard card can resize images for any of the
+three once their `size` is set.
 
 The **AI Art Frame 2** (released October 2026) is not supported and probably
 won't work. It may not be recognised by the core SwitchBot integration yet,
@@ -147,15 +145,33 @@ that doesn't include the sensor's entity ID means the action didn't run.
 Puts a new image on the frame and shows it. Needs the SwitchBot Cloud
 integration and a SwitchBot account.
 
-Fields (give exactly one of the first three):
+Fields (give exactly one of the first four):
 
-- `image_url`: a web address SwitchBot's servers can reach;
-- `image_path`: a PNG or JPEG on the Home Assistant machine, in a folder Home
+- `image_url`: a web address. Without `fit`, SwitchBot's servers must be able
+  to reach it; with `fit`, Home Assistant fetches it, so addresses on your own
+  network work too (but not `localhost`);
+- `image_path`: an image on the Home Assistant machine, in a folder Home
   Assistant is allowed to read (such as `/config/www` or `/media`; see
   `allowlist_external_dirs`);
-- `image_data`: a PNG or JPEG, base64-encoded or as a `data:` URI. Avoid it
+- `image_data`: an image, base64-encoded or as a `data:` URI. Avoid it
   in automations and scripts: their traces keep the action's data, image
-  included. Use `image_path` there;
+  included. Use `image_path` or `media` there;
+- `media`: an item from Home Assistant's media browser: an image in a media
+  folder or uploaded to Home Assistant, or a camera or image entity, whose
+  current picture is used. Sources that give a full web address also work;
+  others (such as Synology Photos) don't;
+- `fit`: resize the image to the frame's resolution. `fill` crops it to fill
+  the frame, and `fit` shows the whole image with borders. Without it,
+  the image is sent as it is. See [Resizing](#resizing);
+- `size`: with `fit`, the frame's screen size in inches: `13.3` (default),
+  `7.3` or `31.5`;
+- `orientation`: with `fit`, how the frame is mounted: `portrait` (default) or
+  `landscape`;
+- `background`: with `fit`, what fills the borders and any transparent areas:
+  `white` (default), `black`, `blur` (the image itself, enlarged and blurred;
+  transparent areas stay white) or a colour such as `"#0a1a2f"` (in YAML, the
+  quotes are needed). The frame has six ink colours, so most other colours
+  look speckled up close;
 - `make_room` (default `true`): if the frame is full, delete its oldest image
   first, and if SwitchBot's cloud album is full of uploads the frame never
   downloaded, remove the oldest of them. With `false`, the action fails
@@ -164,10 +180,28 @@ Fields (give exactly one of the first three):
   `false` it is only stored on the frame, for example to fill the frame for
   its own slideshow without flipping through every new image.
 
-Files and data are sent to SwitchBot inline, so no public URL is needed.
-SwitchBot rejects uploads larger than about 1 MiB, so a file or data must be
-under about 650 KB (900,000 base64 characters); a 1200×1600 JPEG usually is.
-A larger image is rejected before anything on the frame changes.
+Everything except an `image_url` without `fit` is sent to SwitchBot inline, so
+no public URL is needed. SwitchBot rejects uploads larger than about 1 MiB, so
+without `fit` the image must be a PNG or JPEG under about 650 KB (900,000
+base64 characters). An image that can't be used is rejected before anything on
+the frame changes.
+
+#### Resizing
+
+With `fit` set, Home Assistant prepares the image the way the dashboard card
+does: it turns photos upright, resizes to the frame's resolution, fills borders
+and transparent areas with the `background`, and sends a PNG if that is small enough or a JPEG
+otherwise. It reads PNG, JPEG, WebP, AVIF, GIF (the first frame) and BMP, up
+to 30 MB and 64 megapixels.
+
+For a frame hung in landscape, set `orientation: landscape`; it defaults to
+`portrait`. Without `fit`, an image of a different shape is scaled to fit the
+screen, with a blurred copy of it filling the gaps.
+
+For `image_url`, anyone who may use the action can have Home Assistant fetch
+an address on your network this way. It only ever sends on something that is an
+image, and the error doesn't say why a fetch failed; to see the reason, turn on
+debug logging for the integration.
 
 The action:
 
@@ -207,25 +241,25 @@ data:
   image_path: /config/www/frame/today.png
 ```
 
+A camera's current picture, resized for a landscape frame:
+
+```yaml
+action: switchbot_art_frame.show_image
+target:
+  entity_id: sensor.art_frame_eeff_local_images
+data:
+  media:
+    media_content_id: media-source://camera/camera.garden
+    media_content_type: image/jpeg
+  fit: fill
+  orientation: landscape
+```
+
 > [!TIP]
-> SwitchBot's servers fail to fetch some image URLs, such as ones that
-> redirect (Wikimedia Commons' `Special:FilePath` links, for example) or very
-> large images. Passing the URL through an image proxy such as
-> [wsrv.nl](https://wsrv.nl/) (a free, open-source third-party service) can
-> help: it fetches the image and returns a resized JPEG from a plain URL. The
-> original URL must be URL-encoded:
->
-> ```yaml
-> action: switchbot_art_frame.show_image
-> target:
->   entity_id: sensor.art_frame_eeff_local_images
-> data:
->   image_url: "https://wsrv.nl/?url=example.com%2Fphotos%2Fbeach.jpg%3Fsize%3Dlarge&w=1200&h=1600&fit=contain&cbg=white&output=jpg"
-> ```
->
-> `fit=contain` shows the whole image with `cbg` as the border colour;
-> `fit=cover` crops it to fill the frame instead. Use `w=1600&h=1200` for a
-> landscape frame.
+> Without `fit`, SwitchBot's servers fetch `image_url`, and they fail on some
+> addresses, such as ones that redirect (Wikimedia Commons' `Special:FilePath`
+> links, for example) or very large images. Setting `fit` avoids this, as Home
+> Assistant fetches and resizes the image itself.
 
 ### delete_image
 

@@ -99,19 +99,39 @@
     },
     "show_image": {
       "name": "Show image",
-      "description": "Uploads an image to SwitchBot's cloud and has the frame fetch and (by default) display it, without the SwitchBot app. Give exactly one of an image URL, a file path or image data. Deletes the oldest image first if the frame is full. Needs a SwitchBot account added to this integration.",
+      "description": "Uploads an image to SwitchBot's cloud and has the frame fetch and (by default) display it, without the SwitchBot app. Give exactly one of an image URL, a file path, image data or a media item. Set Fit to have the image resized for the frame. Deletes the oldest image first if the frame is full. Needs a SwitchBot account added to this integration.",
       "fields": {
         "image_url": {
           "name": "Image URL",
-          "description": "Web address of the image. SwitchBot's servers fetch it, so it must be reachable from the internet."
+          "description": "Web address of the image. With Fit set, Home Assistant fetches it, so addresses on your network work. Otherwise SwitchBot's servers do, so it must be reachable from the internet."
         },
         "image_path": {
           "name": "Image file",
-          "description": "Path to a PNG or JPEG file on the Home Assistant machine (in an allowed folder, such as /config/www or /media)."
+          "description": "Path to an image file on the Home Assistant machine (in an allowed folder, such as /config/www or /media). Must be a PNG or JPEG unless Fit is set."
         },
         "image_data": {
           "name": "Image data",
           "description": "The image itself, base64-encoded, optionally as a data: URI."
+        },
+        "media": {
+          "name": "Media",
+          "description": "An image from the media browser, or a camera or image entity to take the current picture from."
+        },
+        "fit": {
+          "name": "Fit",
+          "description": "Resize the image to the frame's resolution: fill crops it to fill the frame, fit shows the whole image with borders. Without this, the image is sent as it is."
+        },
+        "size": {
+          "name": "Frame size",
+          "description": "The frame's screen size in inches (13.3 if not given). Only used with Fit."
+        },
+        "orientation": {
+          "name": "Orientation",
+          "description": "How the frame is mounted (portrait if not given). Only used with Fit."
+        },
+        "background": {
+          "name": "Background",
+          "description": "What fills the borders and any transparent areas: white (if not given), black, blur (the image itself, enlarged and blurred) or a colour such as #0a1a2f. Only used with Fit."
         },
         "make_room": {
           "name": "Make room",
@@ -121,6 +141,27 @@
           "name": "Show",
           "description": "Display the image once it has downloaded. Turn off to only store it on the frame, e.g. to fill it for the frame's own slideshow."
         }
+      }
+    }
+  },
+  "selector": {
+    "fit": {
+      "options": {
+        "fill": "Fill (crop to fill the frame)",
+        "fit": "Fit (whole image, with borders)"
+      }
+    },
+    "orientation": {
+      "options": {
+        "portrait": "Portrait",
+        "landscape": "Landscape"
+      }
+    },
+    "background": {
+      "options": {
+        "white": "White",
+        "black": "Black",
+        "blur": "Blurred copy of the image"
       }
     }
   }

@@ -3,8 +3,11 @@
   "name": "SwitchBot Art Frame Tools",
   "after_dependencies": [
     "bluetooth",
+    "camera",
     "frontend",
     "http",
+    "image",
+    "media_source",
     "switchbot"
   ],
   "categories": ["media_entertainment"],

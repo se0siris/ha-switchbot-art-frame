@@ -67,6 +67,52 @@ show_image:
       selector:
         text:
           multiline: true
+    media:
+      required: false
+      selector:
+        media:
+          accept:
+            - image/*
+            # Cameras that stream; a snapshot is taken from them.
+            - application/vnd.apple.mpegurl
+    fit:
+      required: false
+      example: fill
+      selector:
+        select:
+          translation_key: fit
+          options:
+            - fill
+            - fit
+    size:
+      required: false
+      example: "13.3"
+      selector:
+        select:
+          options:
+            - "13.3"
+            - "7.3"
+            - "31.5"
+    orientation:
+      required: false
+      example: portrait
+      selector:
+        select:
+          translation_key: orientation
+          options:
+            - portrait
+            - landscape
+    background:
+      required: false
+      example: black
+      selector:
+        select:
+          translation_key: background
+          custom_value: true
+          options:
+            - white
+            - black
+            - blur
     make_room:
       required: false
       default: true
