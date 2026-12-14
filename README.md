@@ -378,9 +378,12 @@ response_variable: upload
 ## Dashboard card
 
 <p>
-  <img src="https://raw.githubusercontent.com/se0siris/ha-switchbot-art-frame/main/docs/card.webp" alt="The card, waiting for an image to be chosen" width="400" align="top">
+  <img src="https://raw.githubusercontent.com/se0siris/ha-switchbot-art-frame/main/docs/card.webp" alt="The card showing the image on display, in a picture frame" width="400" align="top">
   <img src="https://raw.githubusercontent.com/se0siris/ha-switchbot-art-frame/main/docs/card-preview.webp" alt="The card previewing an image before it's sent to the frame" width="400" align="top">
 </p>
+
+The first picture is with [**Show frame image**](#showing-the-current-image)
+turned on; it's off by default.
 
 The integration serves and loads its own card, so there's no resource to add.
 It does what `show_image` does, so it needs the same SwitchBot Cloud
@@ -477,6 +480,10 @@ styles crops it.
 
 **Size** (`frame_image_size`) makes the picture smaller in every style but Fixed
 shape. In Full picture and Footer, a blurred copy fills the space at the sides.
+
+<p>
+  <img src="https://raw.githubusercontent.com/se0siris/ha-switchbot-art-frame/main/docs/card-styles.webp" alt="The same image in each of the five styles: Framed, Full picture, Fixed shape, Backdrop and Footer" width="820">
+</p>
 
 #### Where the picture comes from
 
