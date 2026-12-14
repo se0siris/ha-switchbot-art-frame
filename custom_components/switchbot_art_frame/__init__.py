@@ -84,10 +84,12 @@ async def _async_register_card(hass: HomeAssistant) -> None:
     path = Path(__file__).parent / "frontend" / "art-frame-card.js"
     content = await hass.async_add_executor_job(path.read_bytes)
     await hass.http.async_register_static_paths(
-        [StaticPathConfig(CARD_URL, str(path), cache_headers=False)]
+        [StaticPathConfig(CARD_URL, str(path), cache_headers=True)]
     )
     # Tag the URL with a hash of the file, so browsers never reuse a cached
-    # copy of a different (or failed) version.
+    # copy of a different (or failed) version. That makes it safe to let them
+    # keep the file (cache_headers), but a changed card needs a restart of Home
+    # Assistant to get its new URL.
     add_extra_js_url(hass, f"{CARD_URL}?v={hashlib.sha256(content).hexdigest()[:12]}")
 
 

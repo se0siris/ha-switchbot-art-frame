@@ -409,8 +409,14 @@ Options:
   `true`);
 - `show_frame_image`: `true` to show a picture of the image on display
   (default `false`). See [Showing the current image](#showing-the-current-image);
-- `frame_image_size`: that picture's size: `small`, `medium` (default) or
-  `large`.
+- `frame_image_style`: how that picture is shown: `framed` (default), `full`,
+  `fixed`, `backdrop` or `footer`. See [Styles](#styles);
+- `frame_image_size`: that picture's size: `small`, `medium` or `large`
+  (default). Not used by the `fixed` style.
+
+In a dashboard's sections view, the card's width and height can be set on its
+**Layout** tab. It can be as narrow as half a section. With a height set, the
+picture fills the space it's given and `frame_image_size` isn't used.
 
 The card uses the [size and orientation](#size-and-orientation) set for the
 frame. `size` (`13.3`, `7.3` or `31.5`) and `orientation` (`portrait` or
@@ -434,7 +440,8 @@ The preview is what is sent. The card resizes the image in the browser to the fr
 that fits under the upload limit, or as a JPEG otherwise. On the 31.5" frame
 a detailed photo may need a fairly low JPEG quality to fit, and one that
 still doesn't fit is refused with an error. Sending takes about a minute, and
-the card counts down the three minutes after which it gives up.
+the card counts down the three minutes after which it gives up. Once the image
+is on the frame, a green tick appears beside the card's title for 30 seconds.
 
 The card uploads the image to the integration as a file (to
 `/api/switchbot_art_frame/show_image`) rather than calling `show_image`, so
@@ -450,6 +457,28 @@ Assistant, the SwitchBot app or the frame itself. This needs a
 images back over Bluetooth, so the picture comes from the frame's album in
 SwitchBot's cloud. It is SwitchBot's copy of the image, before the frame
 reduces it to its ink colours.
+
+#### Styles
+
+**Style** (`frame_image_style`) sets how the picture is shown. None of the
+styles crops it.
+
+- **Framed** (`framed`, the default): in its frame and mount, to the real
+  proportions of the frame's size.
+- **Full picture** (`full`): the picture fills the card, with the title over the
+  bottom of it.
+- **Fixed shape** (`fixed`): the card is always 4:3, so several frames of
+  different sizes or orientations line up. A picture of another shape fades into
+  a blurred copy of itself at the sides.
+- **Backdrop** (`backdrop`): the picture in front of a dark, blurred copy of
+  itself.
+- **Footer** (`footer`): the picture fills the top of the card, with the title
+  below.
+
+**Size** (`frame_image_size`) makes the picture smaller in every style but Fixed
+shape. In Full picture and Footer, a blurred copy fills the space at the sides.
+
+#### Where the picture comes from
 
 If you change the image in the SwitchBot app, close the app afterwards: the
 card may not update while the app is still connected to the frame.

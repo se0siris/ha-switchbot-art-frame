@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -35,6 +36,7 @@ async def test_card_registered_with_content_hash(hass: HomeAssistant) -> None:
     (config,) = hass.http.async_register_static_paths.call_args.args[0]
     assert config.url_path == CARD_URL
     assert Path(config.path) == CARD
+    assert config.cache_headers is True  # safe, as the URL changes with the file
     digest = hashlib.sha256(CARD.read_bytes()).hexdigest()[:12]
     add.assert_called_once_with(hass, f"{CARD_URL}?v={digest}")
 
@@ -64,6 +66,32 @@ def test_card_sizes_match_the_action() -> None:
     source = CARD.read_text(encoding="utf-8")
     sizes = re.findall(r'"([\d.]+)": \[(\d+), (\d+)\]', source)
     assert {size: (int(w), int(h)) for size, w, h in sizes} == SIZES
+
+
+def test_card_knows_every_frames_real_size() -> None:
+    """The Framed style's picture and borders fit inside the frame, at every size."""
+    source = CARD.read_text(encoding="utf-8")
+    mounts = re.findall(
+        r'"([\d.]+)": \{ outside: \[(\d+), (\d+)\], border: ([\d.]+) \}', source
+    )
+    assert {size for size, *_ in mounts} == set(SIZES)
+    for size, *sides, border in mounts:
+        cm = float(size) * 2.54 / math.hypot(*SIZES[size])  # per pixel
+        for outside, pixels in zip(sides, SIZES[size], strict=True):
+            assert pixels * cm + 2 * float(border) < float(outside)
+
+
+def test_card_styles() -> None:
+    """Each style can be chosen in the visual editor and has CSS of its own."""
+    source = CARD.read_text(encoding="utf-8")
+    names = re.search(r"^const STYLES = (\[.*\]);$", source, re.MULTILINE)
+    assert names
+    styles = json.loads(names[1])
+    assert 'const DEFAULT_STYLE = "framed";' in source
+    assert "framed" in styles
+    for style in styles:
+        assert f'{{ value: "{style}", label:' in source
+        assert f'[data-style="{style}"]' in source
 
 
 def test_card_backgrounds_match_the_action() -> None:
@@ -96,6 +124,7 @@ def test_card_has_preview_and_visual_editor() -> None:
     assert "preview: true" in source
     assert "static getConfigForm()" in source
     assert "getEntitySuggestion:" in source
+    assert "getGridOptions()" in source  # the Layout tab
     assert f'const PICTURE_URL = "{PICTURE_URL}";' in source
     assert f'const INTEGRATION = "{DOMAIN}";' in source
 

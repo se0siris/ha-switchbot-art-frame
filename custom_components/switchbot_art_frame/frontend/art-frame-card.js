@@ -13,7 +13,8 @@
  *
  * `show_frame_image: true` adds a picture of the image on display, which the
  * integration fetches from the frame's SwitchBot album when the card asks.
- * `frame_image_size` is small, medium or large.
+ * `frame_image_style` is how it's shown (see STYLES), and `frame_image_size` is
+ * small, medium or large.
  *
  * `fit` (fill or fit) and `background` (white, black, blur or #rrggbb) are what
  * the card starts with; both can be changed on it once an image is picked.
@@ -36,6 +37,13 @@ const SIZES = {
   "31.5": [2560, 1440],
 };
 const DEFAULT_SIZE = "13.3"; // if the sensor can't be found
+// The frames themselves, in cm: the long and short sides, and the width of the
+// border, which is measured from a photo of them.
+const MOUNTS = {
+  "13.3": { outside: [41, 31], border: 1.5 },
+  "7.3": { outside: [25, 20], border: 1.5 },
+  "31.5": { outside: [91, 61], border: 1.1 },
+};
 // JPEG qualities to try, best first, when the PNG is too large to send.
 const JPEG_QUALITIES = [0.92, 0.85, 0.75, 0.65, 0.5, 0.4, 0.3];
 // SwitchBot's upload endpoint rejects large bodies (413). Its limit isn't
@@ -46,12 +54,18 @@ const MAX_FILE_BYTES = 674_000;
 // When sending gives up, in seconds: the integration's LIST_TIMEOUT (for the
 // upload to reach the frame's album) plus its DOWNLOAD_TIMEOUT.
 const SEND_TIMEOUT = 180;
-const DONE_FOR = 30_000; // how long "Done" stays up
+const DONE_FOR = 30_000; // how long the tick for "Done" stays up
+// How changes to what the card shows are eased: as HA's own cards are.
+const EASING = { duration: 300, easing: "ease-out" };
 const UPLOAD_URL = "/api/switchbot_art_frame/show_image";
 const PICTURE_URL = "/api/switchbot_art_frame/frame_image";
-// Width of the picture of the image on display, as a fraction of the preview's.
-const PICTURE_SCALES = { small: 0.4, medium: 0.66, large: 1 };
-const DEFAULT_PICTURE_SIZE = "medium";
+// How the image on display is shown. Each has its own block of CSS, under
+// [data-style="..."].
+const STYLES = ["framed", "full", "fixed", "backdrop", "footer"];
+const DEFAULT_STYLE = "framed";
+// Its size, as a fraction of the largest.
+const PICTURE_SCALES = { small: 0.5, medium: 0.75, large: 1 };
+const DEFAULT_PICTURE_SIZE = "large";
 // How long to wait before asking again for a picture that couldn't be had.
 const PICTURE_RETRY = 5 * 60_000;
 // What goes in the borders, and behind transparent areas: one of these or a
@@ -79,7 +93,8 @@ const FIELDS = {
     "Show frame image",
     "Shows the image on display, downloaded from SwitchBot. Needs a SwitchBot account",
   ],
-  frame_image_size: ["Image size", "Medium if not set"],
+  frame_image_style: ["Style", "Framed if not set"],
+  frame_image_size: ["Size", "Large if not set"],
 };
 
 // The integration's only entities are the Local images sensors. Going by the
@@ -89,6 +104,24 @@ const isArtFrame = (hass, entityId) => hass.entities[entityId]?.platform === INT
 // The config a new card starts with. The default fit is spelled out so that the
 // editor shows it as selected.
 const newConfig = (entity) => ({ entity, fit: "fill" });
+
+/** A frame's proportions as CSS variables: its shape, then the width of its
+ *  border and the size of its picture as percentages of its own. */
+const mountStyle = (size, landscape) => {
+  const { outside, border } = MOUNTS[size];
+  const [long, short] = SIZES[size];
+  const cm = (Number(size) * 2.54) / Math.hypot(long, short); // per pixel
+  const [width, height] = landscape ? outside : outside.toReversed();
+  const [w, h] = (landscape ? [long, short] : [short, long]).map((side) => side * cm);
+  const percent = (part, whole) => `${((100 * part) / whole).toFixed(3)}%`;
+  return {
+    "--mount-shape": `${width} / ${height}`,
+    "--border-x": percent(border, width),
+    "--border-y": percent(border, height),
+    "--picture-width": percent(w, width),
+    "--picture-height": percent(h, height),
+  };
+};
 
 const newCanvas = (width, height) =>
   Object.assign(document.createElement("canvas"), { width, height });
@@ -185,8 +218,27 @@ class SwitchBotArtFrameCard extends HTMLElement {
         { name: "show_image_count", default: true, selector: { boolean: {} } },
         { name: "show_frame_image", selector: { boolean: {} } },
         {
-          name: "frame_image_size",
+          name: "frame_image_style",
           visible: { field: "show_frame_image", value: true },
+          selector: {
+            select: {
+              mode: "dropdown",
+              options: [
+                { value: "framed", label: "Framed: as it looks on the wall" },
+                { value: "full", label: "Full picture: the picture fills the card" },
+                { value: "fixed", label: "Fixed shape: the card is always 4:3" },
+                { value: "backdrop", label: "Backdrop: in front of a blurred copy" },
+                { value: "footer", label: "Footer: with the title below" },
+              ],
+            },
+          },
+        },
+        {
+          name: "frame_image_size",
+          visible: [
+            { field: "show_frame_image", value: true },
+            { field: "frame_image_style", operator: "not_eq", value: "fixed" },
+          ],
           selector: {
             select: {
               mode: "dropdown",
@@ -210,6 +262,10 @@ class SwitchBotArtFrameCard extends HTMLElement {
     if (config.size != null && !Object.hasOwn(SIZES, String(config.size))) {
       throw new Error(`size must be one of ${Object.keys(SIZES).join(", ")} (inches)`);
     }
+    const style = config.frame_image_style ?? DEFAULT_STYLE;
+    if (!STYLES.includes(style)) {
+      throw new Error(`frame_image_style must be one of ${STYLES.join(", ")}`);
+    }
     const pictureSize = config.frame_image_size ?? DEFAULT_PICTURE_SIZE;
     if (!Object.hasOwn(PICTURE_SCALES, pictureSize)) {
       throw new Error(
@@ -222,7 +278,14 @@ class SwitchBotArtFrameCard extends HTMLElement {
         `background must be ${BACKGROUNDS.join(", ")} or a colour such as "${DEFAULT_COLOUR}"`,
       );
     }
-    this._config = { fit: "fill", ...config, background, frame_image_size: pictureSize };
+    this._config = {
+      fit: "fill",
+      ...config,
+      background,
+      frame_image_style: style,
+      frame_image_size: pictureSize,
+    };
+    this._syncHeight();
     this._fit = this._config.fit;
     this._background = background;
     this._colour = COLOUR.test(background) ? background : DEFAULT_COLOUR;
@@ -252,16 +315,44 @@ class SwitchBotArtFrameCard extends HTMLElement {
   getCardSize() {
     if (this._image) return 11;
     if (!this._config.show_frame_image) return 2;
-    return 2 + Math.ceil(7 * PICTURE_SCALES[this._config.frame_image_size]);
+    if (this._config.frame_image_style === "fixed") return 6;
+    return 2 + Math.ceil(8 * PICTURE_SCALES[this._config.frame_image_size]);
+  }
+
+  /** What HA's Layout tab allows, in a section's 12 columns and 56 px rows. */
+  getGridOptions() {
+    const min_rows = this._config.show_frame_image ? 3 : 2;
+    return { columns: 12, rows: "auto", min_columns: 6, min_rows };
+  }
+
+  /** HA says where the card is: "grid" in a section, where it can be given a height. */
+  set layout(layout) {
+    this._layout = layout;
+    this._syncHeight();
+  }
+
+  /** Fill the height chosen in the Layout tab, if there is one. */
+  _syncHeight() {
+    const rows = this._config?.grid_options?.rows;
+    this.toggleAttribute("fill", this._layout === "grid" && typeof rows === "number");
+  }
+
+  /** The frame's size in inches, and whether it's mounted landscape. */
+  get _mounted() {
+    const frame = this._hass?.states[this._config.entity]?.attributes ?? {};
+    const size = String(this._config.size ?? frame.frame_size);
+    const orientation = this._config.orientation ?? frame.orientation;
+    return {
+      size: Object.hasOwn(SIZES, size) ? size : DEFAULT_SIZE,
+      landscape: orientation === "landscape",
+    };
   }
 
   /** The frame's resolution as it's mounted, as [width, height]. */
   get _size() {
-    const frame = this._hass?.states[this._config.entity]?.attributes ?? {};
-    const size = String(this._config.size ?? frame.frame_size);
-    const [long, short] = SIZES[Object.hasOwn(SIZES, size) ? size : DEFAULT_SIZE];
-    const orientation = this._config.orientation ?? frame.orientation;
-    return orientation === "landscape" ? [long, short] : [short, long];
+    const { size, landscape } = this._mounted;
+    const [long, short] = SIZES[size];
+    return landscape ? [long, short] : [short, long];
   }
 
   _render() {
@@ -269,7 +360,9 @@ class SwitchBotArtFrameCard extends HTMLElement {
     if (!this._root) this._root = this.attachShadow({ mode: "open" });
     this._root.innerHTML = `
       <style>
-        ha-card { padding: 16px; }
+        :host { display: block; }
+        /* Not on ha-card, which animates changes to its own padding. */
+        .body { padding: 16px; box-sizing: border-box; container-type: inline-size; }
         .header { display: flex; align-items: flex-start; gap: 8px; }
         .heading { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
         /* Set into the card's padding, so that the icon lines up with its edge. */
@@ -314,16 +407,134 @@ class SwitchBotArtFrameCard extends HTMLElement {
         }
         .zoom label { display: flex; align-items: center; gap: 8px; }
         .zoom input { flex: 1; min-width: 0; margin: 0; accent-color: var(--primary-color); }
-        .frame { display: none; margin-top: 12px; }
-        .frame.shown { display: block; }
-        .picture {
-          width: calc(var(--picture-scale) * min(100%, 60vh * var(--frame-shape)));
-          aspect-ratio: var(--frame-shape); margin: 0 auto; overflow: hidden;
-          border-radius: 12px; background: var(--secondary-background-color);
+        .frame, .backdrop, .mat { display: none; }
+        .picture img { display: block; width: 100%; height: 100%; object-fit: contain; }
+        .loading .picture img { opacity: 0.4; }
+        /* Layouts showing the image on display. The card is "plain" without one.
+           Those with :where can be overridden by a style's own block. */
+        ha-card:not([data-style="plain"]) { overflow: hidden; }
+        ha-card:not([data-style="plain"]) .body { padding: 0; }
+        ha-card:not([data-style="plain"]) .progress { margin: 0; padding: 10px 16px; }
+        ha-card:not([data-style="plain"]) .progress:has(.status:empty) { padding: 0; }
+        :where(ha-card:not([data-style="plain"])) .stage {
+          display: flex; flex-direction: column; position: relative; isolation: isolate;
         }
-        .picture img { width: 100%; height: 100%; display: block; object-fit: contain; }
-        .picture.loading img { opacity: 0.4; }
-        .note { font-size: 0.9em; color: var(--secondary-text-color); }
+        :where(ha-card:not([data-style="plain"])) .header {
+          order: 1; align-items: center; padding: 6px 8px 6px 16px;
+        }
+        :where(ha-card:not([data-style="plain"])) .add { width: 44px; height: 44px; margin: 0; }
+        :where(ha-card:not([data-style="plain"])) .frame { display: block; }
+        /* Framed: the frame as it hangs, to its real proportions. The wall is the
+           theme's card background, so the card doesn't stand out from the others.
+           The glow and the light edge are for dark themes, where the frame's border
+           would be lost. */
+        [data-style="framed"] .stage {
+          background: radial-gradient(closest-side, rgb(255 255 255 / 0.1), transparent);
+        }
+        [data-style="framed"] .header { padding-top: 14px; }
+        [data-style="framed"] .add { color: inherit; }
+        [data-style="framed"] .frame { padding: 24px 28px 0; }
+        [data-style="framed"] .mount {
+          position: relative; margin: 0 auto; aspect-ratio: var(--mount-shape);
+          width: calc(var(--picture-scale) * min(100%, 60vh * var(--mount-shape)));
+          background: #2b2422;
+          box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14), 0 10px 20px rgb(0 0 0 / 0.35),
+            0 2px 6px rgb(0 0 0 / 0.3);
+        }
+        [data-style="framed"] .mat {
+          display: block; position: absolute; inset: var(--border-y) var(--border-x);
+          background: #ece6e0; box-shadow: inset 2px 3px 5px rgb(0 0 0 / 0.28);
+        }
+        [data-style="framed"] .picture {
+          position: absolute; inset: 0; margin: auto;
+          width: var(--picture-width); height: var(--picture-height);
+          box-shadow: 0 0 0 1px rgb(0 0 0 / 0.14);
+        }
+        /* Full picture and Footer: the picture across the card. If it's to be smaller,
+           or that would be too tall, a blurred copy of it fills the sides. */
+        :is([data-style="full"], [data-style="footer"]) .frame {
+          position: relative; overflow: hidden; width: 100%;
+          aspect-ratio: calc(var(--frame-shape) / var(--picture-scale));
+          max-height: calc(var(--picture-scale) * 80vh);
+          background: var(--secondary-background-color);
+        }
+        :is([data-style="full"], [data-style="footer"]) .picture { position: absolute; inset: 0; }
+        .backdrop {
+          position: absolute; left: -10%; top: -10%; width: 120%; height: 120%;
+          object-fit: cover; filter: blur(24px) brightness(0.6);
+        }
+        ha-card:not([data-style="plain"], [data-style="framed"]) .backdrop { display: block; }
+        /* Full picture and Fixed shape: the title over the bottom of the picture. The
+           shade is at least 60% black behind the text, for white to be read on it. */
+        :is([data-style="full"], [data-style="fixed"]) .header {
+          position: absolute; inset: auto 0 0; z-index: 1; padding-top: 44px; color: #ffffff;
+          background: linear-gradient(transparent, rgb(0 0 0 / 0.6) 44px, rgb(0 0 0 / 0.8));
+          --secondary-text-color: #e6e6e6;
+        }
+        :is([data-style="full"], [data-style="fixed"]) .add { color: inherit; }
+        :is([data-style="full"], [data-style="fixed"]) .title {
+          display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+        }
+        /* Fixed shape: always 4:3 (unless that's taller than the window). An edge of
+           the picture fades into a blurred copy of it if there's a gap beside it. */
+        [data-style="fixed"] .frame {
+          position: relative; overflow: hidden; width: 100%; aspect-ratio: 4 / 3; max-height: 80vh;
+          container-type: size; background: var(--secondary-background-color);
+        }
+        [data-style="fixed"] .backdrop {
+          object-fit: fill; filter: blur(max(18px, 5cqw)) brightness(0.95);
+        }
+        [data-style="fixed"] .picture {
+          --width: min(100cqw, 100cqh * var(--frame-shape));
+          --fade-x: min(9cqw, 100cqw - var(--width));
+          --fade-y: min(9cqw, 100cqh - var(--width) / (var(--frame-shape)));
+          position: absolute; inset: 0; margin: auto;
+          width: var(--width); aspect-ratio: var(--frame-shape);
+          mask-image:
+            linear-gradient(to right, transparent, #000 var(--fade-x), #000 calc(100% - var(--fade-x)), transparent),
+            linear-gradient(transparent, #000 var(--fade-y), #000 calc(100% - var(--fade-y)), transparent);
+          mask-composite: intersect;
+        }
+        /* Backdrop: the picture in front of a dark, blurred copy filling the card. */
+        [data-style="backdrop"] .stage {
+          overflow: hidden; background: #262626; color: #ffffff; --secondary-text-color: #e6e6e6;
+        }
+        [data-style="backdrop"] .backdrop {
+          z-index: -1; filter: blur(30px) brightness(0.35);
+        }
+        [data-style="backdrop"] .header { order: 0; }
+        [data-style="backdrop"] .add { color: inherit; }
+        [data-style="backdrop"] .frame { padding: 2px 28px 24px; }
+        [data-style="backdrop"] .picture {
+          margin: 0 auto; aspect-ratio: var(--frame-shape); overflow: hidden;
+          width: calc(var(--picture-scale) * min(100%, 60vh * var(--frame-shape)));
+          border-radius: 6px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.5);
+        }
+        /* Given a height, the picture takes what the title leaves, whatever its size
+           is set to. The plain layout can be taller, as the editor is, and then covers
+           what's below the card. */
+        :host([fill]) { height: 100%; }
+        :host([fill]) ha-card {
+          display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-height: 100%;
+        }
+        :host([fill]) ha-card:has(.editor:not([hidden])) {
+          z-index: 2; box-shadow: 0 8px 24px rgb(0 0 0 / 0.5);
+        }
+        :host([fill]) ha-card:not([data-style="plain"]) .body { display: flex; flex-direction: column; }
+        :host([fill]) ha-card:not([data-style="plain"]) .stage { flex: 1; }
+        :host([fill]) ha-card:not([data-style="plain"]) .frame {
+          flex: 1; aspect-ratio: auto; max-height: none; container-type: size;
+        }
+        :host([fill]) :is([data-style="framed"], [data-style="backdrop"]) .frame {
+          display: flex; align-items: center; justify-content: center;
+        }
+        :host([fill]) [data-style="framed"] .mount {
+          width: min(100cqw, 100cqh * var(--mount-shape));
+        }
+        :host([fill]) [data-style="backdrop"] .picture {
+          width: min(100cqw, 100cqh * var(--frame-shape));
+        }
+        .note { margin-top: 12px; font-size: 0.9em; color: var(--secondary-text-color); }
         .options, .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
         .segments { display: flex; border: 1px solid var(--divider-color); border-radius: 8px; overflow: hidden; }
         .segments > * {
@@ -347,6 +558,19 @@ class SwitchBotArtFrameCard extends HTMLElement {
         .change { margin-right: auto; }
         .cancel { background: none; color: var(--primary-color); padding: 10px 12px; }
         .send { background: var(--primary-color); color: var(--text-primary-color); }
+        .controls { display: flow-root; }
+        /* At half a section's width, there's less space around the picture and its
+           title, and the editor's buttons share out two to a row. */
+        @container (max-width: 260px) {
+          :where(ha-card:not([data-style="plain"])) .header { gap: 4px; padding-left: 12px; padding-right: 4px; }
+          [data-style="framed"] .frame { padding: 16px 16px 0; }
+          [data-style="backdrop"] .frame { padding: 2px 16px 16px; }
+          .background { display: grid; grid-template-columns: 1fr 1fr; flex: 1 1 100%; }
+          .background > * { padding: 8px 4px; text-align: center; }
+          .segments > .colour.on { border-radius: 0 0 7px 0; }
+          .actions > * { flex: 1; padding: 10px 4px; }
+          .change { flex-basis: 100%; }
+        }
         button[disabled], .segments > .disabled { opacity: 0.5; cursor: default; }
         .progress {
           display: flex; justify-content: space-between; gap: 12px; margin-top: 10px;
@@ -356,51 +580,70 @@ class SwitchBotArtFrameCard extends HTMLElement {
         .status.error { color: var(--error-color); }
         .status.ok { color: var(--success-color, var(--primary-color)); }
         .progress:has(.status:empty) { margin: 0; }
+        /* "Done" is a tick in place of the button's icon, so that the card doesn't
+           change height when it goes. The text is left for screen readers. */
+        .progress:has(.status.ok) { position: absolute; margin: 0; clip-path: inset(50%); }
+        .add.spare { margin-block: -10px; }
+        .add.spare:not(.done) { visibility: hidden; }
+        ha-card .add.done { color: var(--success-color, var(--primary-color)); }
+        ha-card:is([data-style="full"], [data-style="fixed"], [data-style="backdrop"]) .add.done {
+          color: color-mix(in srgb, var(--success-color, #43a047) 55%, #ffffff);
+        }
       </style>
       <ha-card>
-        <div class="header">
-          <div class="heading">
-            <div class="title"></div>
-            <div class="count"></div>
+        <div class="body">
+          <div class="stage">
+            <div class="header">
+              <div class="heading">
+                <div class="title"></div>
+                <div class="count"></div>
+              </div>
+              <button class="add" type="button" title="Choose an image" aria-label="Choose an image">
+                <ha-icon icon="mdi:image-plus"></ha-icon>
+              </button>
+            </div>
+            <div class="frame">
+              <img class="backdrop" alt="" hidden>
+              <div class="mount">
+                <div class="mat"></div>
+                <div class="picture"><img alt="The image on the frame" hidden></div>
+              </div>
+            </div>
           </div>
-          <button class="add" type="button" title="Choose an image" aria-label="Choose an image">
-            <ha-icon icon="mdi:image-plus"></ha-icon>
-          </button>
-        </div>
-        <div class="frame">
-          <div class="picture"><img alt="The image on the frame" hidden></div>
           <div class="note" hidden></div>
-        </div>
-        <button class="pick" type="button">Choose an image <small>(PNG or JPEG)</small></button>
-        <input class="file" type="file" accept="image/png,image/jpeg" hidden>
-        <div class="editor" hidden>
-          <canvas class="preview"></canvas>
-          <div class="zoom">
-            <label>Zoom <input type="range" min="1" step="0.01"></label>
-            <span class="hint"></span>
-          </div>
-          <div class="options">
-            <div class="segments" role="group" aria-label="How to fit the image">
-              <button type="button" data-fit="fill" title="Crop to fill the frame">Fill</button>
-              <button type="button" data-fit="fit" title="Show the whole image, with borders">Fit</button>
+          <button class="pick" type="button">Choose an image <small>(PNG or JPEG)</small></button>
+          <input class="file" type="file" accept="image/png,image/jpeg" hidden>
+          <div class="editor" hidden>
+            <canvas class="preview"></canvas>
+            <div class="controls">
+              <div class="options">
+                <div class="segments" role="group" aria-label="How to fit the image">
+                  <button type="button" data-fit="fill" title="Crop to fill the frame">Fill</button>
+                  <button type="button" data-fit="fit" title="Show the whole image, with borders">Fit</button>
+                </div>
+                <div class="segments background" role="group" aria-label="Background">
+                  <button type="button" data-background="white">White</button>
+                  <button type="button" data-background="black">Black</button>
+                  <button type="button" data-background="blur" title="A blurred copy of the image">Blur</button>
+                  <label class="colour" title="Choose a colour">Colour<input type="color"></label>
+                </div>
+              </div>
+              <div class="zoom">
+                <label>Zoom <input type="range" min="1" step="0.01"></label>
+                <span class="hint"></span>
+              </div>
             </div>
-            <div class="segments background" role="group" aria-label="Background">
-              <button type="button" data-background="white">White</button>
-              <button type="button" data-background="black">Black</button>
-              <button type="button" data-background="blur" title="A blurred copy of the image">Blur</button>
-              <label class="colour" title="Choose a colour">Colour<input type="color"></label>
+            <div class="full" hidden>The frame is full: this will replace its oldest image</div>
+            <div class="actions">
+              <button class="change" type="button" title="Choose another image">Change</button>
+              <button class="cancel" type="button">Cancel</button>
+              <button class="send" type="button">Upload</button>
             </div>
           </div>
-          <div class="full" hidden>The frame is full: this will replace its oldest image</div>
-          <div class="actions">
-            <button class="change" type="button" title="Choose another image">Change</button>
-            <button class="cancel" type="button">Cancel</button>
-            <button class="send" type="button">Upload</button>
+          <div class="progress">
+            <div class="status" role="status"></div>
+            <div class="timer" role="timer" aria-label="Time left"></div>
           </div>
-        </div>
-        <div class="progress">
-          <div class="status" role="status"></div>
-          <div class="timer" role="timer" aria-label="Time left"></div>
         </div>
       </ha-card>`;
 
@@ -409,17 +652,20 @@ class SwitchBotArtFrameCard extends HTMLElement {
     $(".title").textContent = this._config.title ?? "Art Frame";
     this._els = {
       card: $("ha-card"),
+      body: $(".body"),
+      stage: $(".stage"),
       frame: $(".frame"),
-      picture: $(".picture"),
-      img: $(".picture img"),
+      images: [$(".backdrop"), $(".picture img")],
       note: $(".note"),
       count: $(".count"),
       full: $(".full"),
       add: $(".add"),
+      addIcon: $(".add ha-icon"),
       pick: $(".pick"),
       file: $(".file"),
       editor: $(".editor"),
       preview: $(".preview"),
+      controls: $(".controls"),
       zoomRow: $(".zoom"),
       zoom: $(".zoom input"),
       hint: $(".hint"),
@@ -441,14 +687,19 @@ class SwitchBotArtFrameCard extends HTMLElement {
     els.file.addEventListener("change", () => this._load(els.file.files[0]));
     els.send.addEventListener("click", () => this._send());
     els.cancel.addEventListener("click", () => {
-      this._clear();
-      this._status("");
+      this._switchView(() => {
+        this._clear();
+        this._status("");
+      });
     });
     for (const b of els.fitButtons) {
       b.addEventListener("click", () => {
-        this._fit = b.dataset.fit;
-        this._draw();
-        this._sync();
+        this._ease(els.controls, () => {
+          this._fit = b.dataset.fit;
+          this._draw();
+          this._sync();
+          return b.dataset.fit === "fill" ? els.zoomRow : els.background;
+        });
       });
     }
     for (const b of els.backgroundButtons) {
@@ -496,17 +747,20 @@ class SwitchBotArtFrameCard extends HTMLElement {
     this._wanted = wanted;
     clearTimeout(this._pictureRetry);
     this._pictureRequest = null;
-    if (problem) this._showPicture(null, problem);
-    else this._loadPicture(id);
+    if (problem) {
+      this._showPicture(null, problem);
+      return;
+    }
+    this._els.note.textContent = "";
+    this._loadPicture(id);
   }
 
+  /** Download a picture. Any note about the last try stays up until it's here. */
   async _loadPicture(id) {
     const request = {};
     this._pictureRequest = request; // a reply to an earlier one is ignored
-    const { picture, note } = this._els;
-    picture.hidden = false;
-    picture.classList.add("loading");
-    note.hidden = true;
+    this._els.frame.classList.add("loading");
+    this._syncStyle();
     let url = null;
     let problem = "";
     try {
@@ -531,16 +785,27 @@ class SwitchBotArtFrameCard extends HTMLElement {
 
   /** Show a picture, or a note saying why there isn't one. */
   _showPicture(url, text) {
+    const { frame, images, note } = this._els;
+    for (const img of images) {
+      if (url) img.src = url;
+      else img.removeAttribute("src");
+      img.hidden = !url;
+    }
     if (this._pictureUrl) URL.revokeObjectURL(this._pictureUrl);
     this._pictureUrl = url;
-    const { picture, img, note } = this._els;
-    if (url) img.src = url;
-    else img.removeAttribute("src");
-    img.hidden = !url;
-    picture.hidden = !url;
-    picture.classList.remove("loading");
+    frame.classList.remove("loading");
     note.textContent = text;
-    note.hidden = !text;
+    this._syncStyle();
+  }
+
+  /** Use the chosen style while there's a picture, or one on its way. Choosing
+   *  an image to send, or saying why there's no picture, takes the plain one. */
+  _syncStyle() {
+    const { card, note } = this._els;
+    const idle = !!this._config.show_frame_image && !this._image;
+    const problem = note.textContent !== "";
+    card.dataset.style = idle && !problem ? this._config.frame_image_style : "plain";
+    note.hidden = !idle || !problem;
   }
 
   /** Let go of the picture, so that the next update asks for it again. */
@@ -606,7 +871,11 @@ class SwitchBotArtFrameCard extends HTMLElement {
     // Leave an image that's being sent alone; the next update catches up.
     if (this._busy || shape === this._shape) return;
     this._shape = shape;
-    this._els.card.style.setProperty("--frame-shape", shape);
+    const { size, landscape } = this._mounted;
+    const style = { "--frame-shape": shape, ...mountStyle(size, landscape) };
+    for (const [name, value] of Object.entries(style)) {
+      this._els.card.style.setProperty(name, value);
+    }
     this._resetView();
     this._draw();
   }
@@ -637,9 +906,11 @@ class SwitchBotArtFrameCard extends HTMLElement {
     const showFrame = !!this._config.show_frame_image;
     // Idle, the card only has a button to choose an image: an icon beside the
     // title if it shows the image on display, or else a large one. The preview
-    // and its controls take over once an image is picked.
-    els.frame.classList.toggle("shown", showFrame && !picked);
-    els.add.hidden = picked || !showFrame;
+    // and its controls take over once an image is picked. With the large one, the
+    // icon's place is kept for the tick that says an image was sent.
+    this._syncStyle();
+    els.add.hidden = picked;
+    els.add.classList.toggle("spare", !showFrame);
     els.pick.hidden = picked || showFrame;
     els.editor.hidden = !picked;
     els.zoomRow.hidden = this._fit !== "fill";
@@ -680,6 +951,31 @@ class SwitchBotArtFrameCard extends HTMLElement {
     this._image = image;
   }
 
+  /** Make a change, easing an element from its old height to its new one while
+   *  what the change returns, the part that it shows, fades in. */
+  _ease(element, change) {
+    const height = () => element.getBoundingClientRect().height;
+    const from = height(); // part way, if it's still moving
+    const shown = change();
+    for (const animation of element.getAnimations()) animation.cancel();
+    const to = height();
+    if (from === to || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    element.animate(
+      [from, to].map((px) => ({ height: `${px}px`, overflow: "hidden" })),
+      EASING,
+    );
+    shown.animate([{ opacity: 0 }, { opacity: 1 }], EASING);
+  }
+
+  /** Make a change that opens or closes the editor. */
+  _switchView(change) {
+    const { body, editor, pick, stage } = this._els;
+    this._ease(body, () => {
+      change();
+      return [editor, pick, stage].find((el) => !el.hidden);
+    });
+  }
+
   /** Drop the picked image and go back to the button for choosing one. */
   _clear() {
     this._setImage(null);
@@ -691,6 +987,8 @@ class SwitchBotArtFrameCard extends HTMLElement {
     this._els.status.textContent = text;
     this._els.status.className = `status ${kind}`;
     this._els.timer.textContent = "";
+    this._els.add.classList.toggle("done", kind === "ok");
+    this._els.addIcon.setAttribute("icon", kind === "ok" ? "mdi:check-circle" : "mdi:image-plus");
     clearInterval(this._countdown);
     clearTimeout(this._statusExpiry);
     if (kind === "ok") this._statusExpiry = setTimeout(() => this._status(""), DONE_FOR);
@@ -731,9 +1029,11 @@ class SwitchBotArtFrameCard extends HTMLElement {
     }
     this._transparent = file.type === "image/png" && hasTransparency(this._image);
     this._resetView();
-    this._status("");
-    this._draw();
-    this._sync();
+    this._switchView(() => {
+      this._status("");
+      this._draw();
+      this._sync();
+    });
   }
 
   /** Where the image goes on the frame, keeping it covered if it's to be filled. */
@@ -867,9 +1167,11 @@ class SwitchBotArtFrameCard extends HTMLElement {
     this._startCountdown();
     try {
       await this._upload(await this._encode(this._draw()));
-      this._status("Done", "ok");
       this._busy = false;
-      this._clear();
+      this._switchView(() => {
+        this._clear();
+        this._status("Done", "ok");
+      });
     } catch (err) {
       this._status(`Failed: ${err?.message ?? err?.code ?? err}`, "error");
     } finally {
