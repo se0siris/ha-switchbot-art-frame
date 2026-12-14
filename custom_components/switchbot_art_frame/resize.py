@@ -1,6 +1,6 @@
 """Fitting an image to the frame, as the dashboard card does in the browser.
 
-The card always uses a white background; here it can be chosen.
+A change to the backgrounds or the blur here needs the same one in the card.
 
 No Home Assistant imports. Pillow is one of Home Assistant's own requirements,
 so it isn't listed in the manifest. Everything here blocks: run it in an

@@ -1,16 +1,22 @@
 """The dashboard card is served and loaded with a content-hashed URL, and is safe to configure."""
 
 import hashlib
+import json
 from pathlib import Path
 import re
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import voluptuous as vol
+
 from homeassistant.core import HomeAssistant
 
 from custom_components.switchbot_art_frame import CARD_URL, _async_register_card
+from custom_components.switchbot_art_frame.art_frame import DOWNLOAD_TIMEOUT
 from custom_components.switchbot_art_frame.const import DOMAIN
-from custom_components.switchbot_art_frame.resize import SIZES
+from custom_components.switchbot_art_frame.resize import BACKGROUNDS, SIZES
+from custom_components.switchbot_art_frame.services import BACKGROUND_SCHEMA
 from custom_components.switchbot_art_frame.upload import PICTURE_URL
+from custom_components.switchbot_art_frame.workflow import LIST_TIMEOUT
 
 from .test_integration import ENTITY_ID, setup_entry  # noqa: F401
 
@@ -36,23 +42,20 @@ async def test_card_registered_with_content_hash(hass: HomeAssistant) -> None:
 def test_card_only_parses_its_own_constants_as_html() -> None:
     """Nothing from outside the card is parsed as HTML, where markup would run.
 
-    HTML is set in two places, both from constants. Set any other text with
-    textContent instead of adding a third.
+    HTML is set in one place, from a constant. Set any other text with
+    textContent instead of adding a second.
     """
     source = CARD.read_text(encoding="utf-8")
     html_apis = (
         r"innerHTML|outerHTML|insertAdjacentHTML|setHTML|srcdoc"
         r"|createContextualFragment|DOMParser|document\.write"
     )
-    assert re.findall(html_apis, source) == ["innerHTML", "innerHTML"]
+    assert re.findall(html_apis, source) == ["innerHTML"]
 
-    # The card's layout: a template with nothing but HINT put into it.
+    # The card's layout: a template with nothing put into it.
     layout = re.search(r"this\._root\.innerHTML = `(.*?)`;", source, re.DOTALL)
     assert layout
-    assert re.findall(r"\$\{(.*?)\}", layout[1]) == ["HINT"]
-    # HINT itself: a plain string.
-    assert "this._els.pick.innerHTML = HINT;" in source
-    assert re.search(r"^const HINT =\s+'[^']*';$", source, re.MULTILINE)
+    assert "${" not in layout[1]
 
     assert '$(".title").textContent = this._config.title' in source
 
@@ -61,6 +64,31 @@ def test_card_sizes_match_the_action() -> None:
     source = CARD.read_text(encoding="utf-8")
     sizes = re.findall(r'"([\d.]+)": \[(\d+), (\d+)\]', source)
     assert {size: (int(w), int(h)) for size, w, h in sizes} == SIZES
+
+
+def test_card_backgrounds_match_the_action() -> None:
+    source = CARD.read_text(encoding="utf-8")
+    names = re.search(r"^const BACKGROUNDS = (\[.*\]);$", source, re.MULTILINE)
+    assert names
+    assert tuple(json.loads(names[1])) == BACKGROUNDS
+    for name in BACKGROUNDS:
+        assert f'{{ value: "{name}", label:' in source  # in the visual editor
+        assert f'data-background="{name}"' in source  # on the card
+
+    colour = re.search(r"^const COLOUR = /\^(.*)\$/;$", source, re.MULTILINE)
+    assert colour
+    for value in ("#0a1a2f", "#FFFFFF", "#fff", "0a1a2f", "#0a1a2f0", "red"):
+        try:
+            BACKGROUND_SCHEMA(value)
+            accepted = True
+        except vol.Invalid:
+            accepted = False
+        assert bool(re.fullmatch(colour[1], value)) == accepted
+
+
+def test_card_countdown_matches_the_limits() -> None:
+    source = CARD.read_text(encoding="utf-8")
+    assert f"const SEND_TIMEOUT = {LIST_TIMEOUT + DOWNLOAD_TIMEOUT:.0f};" in source
 
 
 def test_card_has_preview_and_visual_editor() -> None:

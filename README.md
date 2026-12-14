@@ -399,8 +399,14 @@ Options:
 
 - `entity` (required): the frame's Local images sensor;
 - `fit`: `fill` (default; crops the image to fill the frame) or `fit` (shows
-  the whole image with white borders). This can also be switched on the card;
+  the whole image with borders). This can also be switched on the card;
+- `background`: what fills the borders and any transparent areas: `white`
+  (default), `black`, `blur` or a colour such as `"#0a1a2f"` (in YAML, the
+  quotes are needed), as for [`show_image`](#show_image). This can also be
+  changed on the card;
 - `title`: the card's heading (default "Art Frame");
+- `show_image_count`: `false` to hide how many images the frame holds (default
+  `true`);
 - `show_frame_image`: `true` to show a picture of the image on display
   (default `false`). See [Showing the current image](#showing-the-current-image);
 - `frame_image_size`: that picture's size: `small`, `medium` (default) or
@@ -411,14 +417,24 @@ frame. `size` (`13.3`, `7.3` or `31.5`) and `orientation` (`portrait` or
 `landscape`) in a card's YAML override them; remove them from a card set up
 with version 0.8 or earlier to have it follow the frame's settings.
 
-The card shows how many images the frame holds and, when it's full, notes that
-sending will replace the oldest. Choose a PNG or JPEG to open a preview at the
-frame's shape, then select **Show on frame**, or **Cancel** to close it. The
-card resizes the image in the browser to the frame's resolution (for the
+The card shows how many images the frame holds. Select **Choose an image** (an icon in the
+top right when the card shows the current image) and pick a PNG or JPEG to open a preview at the
+frame's shape, then select **Upload**, **Change** to choose another
+image, or **Cancel** to close it. If the frame is full, a line above the
+buttons warns that the upload will replace its oldest image.
+
+With **Fill**, drag the preview to choose which part of the image is kept, and
+use the **Zoom** slider to enlarge it, up to three times. The arrow keys also
+move the image once the preview is selected. With **Fit**, choose what fills
+the borders. With an image that has transparent areas, the background can be
+chosen for **Fill** too.
+
+The preview is what is sent. The card resizes the image in the browser to the frame's resolution (for the
 13.3" frame, 1200×1600, or 1600×1200 in landscape) and sends it as a PNG if
 that fits under the upload limit, or as a JPEG otherwise. On the 31.5" frame
 a detailed photo may need a fairly low JPEG quality to fit, and one that
-still doesn't fit is refused with an error. Sending takes about a minute.
+still doesn't fit is refused with an error. Sending takes about a minute, and
+the card counts down the three minutes after which it gives up.
 
 The card uploads the image to the integration as a file (to
 `/api/switchbot_art_frame/show_image`) rather than calling `show_image`, so
