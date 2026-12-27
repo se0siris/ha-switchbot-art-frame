@@ -461,6 +461,11 @@ images back over Bluetooth, so the picture comes from the frame's album in
 SwitchBot's cloud. It is SwitchBot's copy of the image, before the frame
 reduces it to its ink colours.
 
+Select the picture to see it larger. In the larger view, select the picture
+to zoom in and out, or pinch or scroll, and drag to move around. Close it with
+the **Close** button, Esc, the back button or by selecting the space beside the
+picture.
+
 #### Styles
 
 **Style** (`frame_image_style`) sets how the picture is shown. None of the

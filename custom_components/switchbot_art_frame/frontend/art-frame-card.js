@@ -14,7 +14,7 @@
  * `show_frame_image: true` adds a picture of the image on display, which the
  * integration fetches from the frame's SwitchBot album when the card asks.
  * `frame_image_style` is how it's shown (see STYLES), and `frame_image_size` is
- * small, medium or large.
+ * small, medium or large. Selecting it opens a larger view, which can be zoomed.
  *
  * `fit` (fill or fit) and `background` (white, black, blur or #rrggbb) are what
  * the card starts with; both can be changed on it once an image is picked.
@@ -78,6 +78,13 @@ const MAX_ZOOM = 3;
 // How far an arrow key moves the image, as a fraction of the frame.
 const KEY_STEP = 0.02;
 const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+// The larger view: how far it zooms in (1 fits the window), how far a tap does,
+// and how far a press can stray, in pixels, and still be a tap.
+const VIEWER_MAX_ZOOM = 5;
+const VIEWER_TAP_ZOOM = 2.5;
+const TAP_SLOP = 8;
+// Marks the history entry that lets the back button close the larger view.
+const VIEWER_STATE = "artFrameViewer";
 
 // The visual editor's fields, as [label, help text].
 const FIELDS = {
@@ -410,6 +417,14 @@ class SwitchBotArtFrameCard extends HTMLElement {
         .frame, .backdrop, .mat { display: none; }
         .picture img { display: block; width: 100%; height: 100%; object-fit: contain; }
         .loading .picture img { opacity: 0.4; }
+        /* Covers the picture unseen, to open the larger view. */
+        .enlarge {
+          position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0;
+          border: 0; background: none;
+        }
+        .picture .enlarge:focus-visible { outline-offset: -3px; }
+        /* Clear of the picture's faded edges. */
+        [data-style="fixed"] .picture .enlarge:focus-visible { outline-offset: -9cqw; }
         /* Layouts showing the image on display. The card is "plain" without one.
            Those with :where can be overridden by a style's own block. */
         ha-card:not([data-style="plain"]) { overflow: hidden; }
@@ -471,7 +486,9 @@ class SwitchBotArtFrameCard extends HTMLElement {
           background: linear-gradient(transparent, rgb(0 0 0 / 0.6) 44px, rgb(0 0 0 / 0.8));
           --secondary-text-color: #e6e6e6;
         }
-        :is([data-style="full"], [data-style="fixed"]) .add { color: inherit; }
+        /* Selecting the title's text selects the picture behind it. */
+        :is([data-style="full"], [data-style="fixed"]) .header { pointer-events: none; }
+        :is([data-style="full"], [data-style="fixed"]) .add { color: inherit; pointer-events: auto; }
         :is([data-style="full"], [data-style="fixed"]) .title {
           display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
         }
@@ -506,7 +523,7 @@ class SwitchBotArtFrameCard extends HTMLElement {
         [data-style="backdrop"] .add { color: inherit; }
         [data-style="backdrop"] .frame { padding: 2px 28px 24px; }
         [data-style="backdrop"] .picture {
-          margin: 0 auto; aspect-ratio: var(--frame-shape); overflow: hidden;
+          position: relative; margin: 0 auto; aspect-ratio: var(--frame-shape); overflow: hidden;
           width: calc(var(--picture-scale) * min(100%, 60vh * var(--frame-shape)));
           border-radius: 6px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.5);
         }
@@ -589,6 +606,29 @@ class SwitchBotArtFrameCard extends HTMLElement {
         ha-card:is([data-style="full"], [data-style="fixed"], [data-style="backdrop"]) .add.done {
           color: color-mix(in srgb, var(--success-color, #43a047) 55%, #ffffff);
         }
+        /* The larger view, over the whole window. */
+        .viewer {
+          position: fixed; inset: 0; box-sizing: border-box; overflow: hidden;
+          width: 100%; height: 100%; max-width: none; max-height: none;
+          margin: 0; padding: 0; border: 0; outline: none; background: rgb(0 0 0 / 0.9);
+          touch-action: none; user-select: none; -webkit-user-select: none;
+        }
+        .viewer[open] { display: grid; place-items: center; }
+        .viewer::backdrop { background: none; }
+        .viewer img {
+          display: block; aspect-ratio: var(--shape, 1);
+          width: min(100vw, 100vh * var(--shape, 1)); width: min(100vw, 100dvh * var(--shape, 1));
+          cursor: zoom-in; -webkit-touch-callout: none;
+        }
+        .viewer.zoomed img { cursor: zoom-out; }
+        .close {
+          position: absolute; display: flex; align-items: center; justify-content: center;
+          top: calc(12px + env(safe-area-inset-top, 0px));
+          right: calc(12px + env(safe-area-inset-right, 0px));
+          width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%;
+          background: rgb(0 0 0 / 0.6); color: #ffffff;
+        }
+        .close:hover { background: rgb(60 60 60 / 0.8); }
       </style>
       <ha-card>
         <div class="body">
@@ -606,7 +646,10 @@ class SwitchBotArtFrameCard extends HTMLElement {
               <img class="backdrop" alt="" hidden>
               <div class="mount">
                 <div class="mat"></div>
-                <div class="picture"><img alt="The image on the frame" hidden></div>
+                <div class="picture">
+                  <img alt="The image on the frame" hidden>
+                  <button class="enlarge" type="button" aria-label="View the image larger" hidden></button>
+                </div>
               </div>
             </div>
           </div>
@@ -645,7 +688,13 @@ class SwitchBotArtFrameCard extends HTMLElement {
             <div class="timer" role="timer" aria-label="Time left"></div>
           </div>
         </div>
-      </ha-card>`;
+      </ha-card>
+      <dialog class="viewer" aria-label="The image on the frame">
+        <img alt="The image on the frame" draggable="false" hidden>
+        <button class="close" type="button" title="Close" aria-label="Close">
+          <ha-icon icon="mdi:close"></ha-icon>
+        </button>
+      </dialog>`;
 
     const $ = (s) => this._root.querySelector(s);
     // Config values are set as text so that values containing markup are not parsed as HTML.
@@ -655,7 +704,11 @@ class SwitchBotArtFrameCard extends HTMLElement {
       body: $(".body"),
       stage: $(".stage"),
       frame: $(".frame"),
-      images: [$(".backdrop"), $(".picture img")],
+      images: [$(".backdrop"), $(".picture img"), $(".viewer img")],
+      enlarge: $(".enlarge"),
+      viewer: $(".viewer"),
+      viewed: $(".viewer img"),
+      closeViewer: $(".close"),
       note: $(".note"),
       count: $(".count"),
       full: $(".full"),
@@ -718,6 +771,7 @@ class SwitchBotArtFrameCard extends HTMLElement {
       this._redraw();
     });
     this._listenForPanning();
+    this._listenToViewer();
     this._els.card.style.setProperty(
       "--picture-scale",
       PICTURE_SCALES[this._config.frame_image_size],
@@ -785,7 +839,9 @@ class SwitchBotArtFrameCard extends HTMLElement {
 
   /** Show a picture, or a note saying why there isn't one. */
   _showPicture(url, text) {
-    const { frame, images, note } = this._els;
+    const { enlarge, frame, images, note } = this._els;
+    if (!url) this._closeViewer();
+    enlarge.hidden = !url;
     for (const img of images) {
       if (url) img.src = url;
       else img.removeAttribute("src");
@@ -814,6 +870,138 @@ class SwitchBotArtFrameCard extends HTMLElement {
     this._pictureRequest = null;
     this._wanted = undefined;
     if (this._els) this._showPicture(null, "");
+  }
+
+  /** Open the larger view of the picture. */
+  _openViewer() {
+    // Not in the dashboard's editor, whose own dialogs use the back button.
+    if (this._viewing || !this._pictureUrl || this.preview) return;
+    const { viewer } = this._els;
+    this._resetViewer();
+    viewer.showModal();
+    this._viewing = new AbortController();
+    const { signal } = this._viewing;
+    // An entry of its own in the history, so that going back closes the view
+    // rather than leaving the dashboard. It keeps what HA has on the page's entry.
+    // In one of HA's dialogs, going back is left to close that.
+    if (!history.state?.dialog) {
+      history.pushState({ ...history.state, [VIEWER_STATE]: true }, "");
+      window.addEventListener("popstate", () => this._closeViewer(), { signal });
+    }
+    window.addEventListener("resize", () => this._resetViewer(), { signal });
+  }
+
+  /** Close the larger view, however that came about, and drop its history entry. */
+  _closeViewer() {
+    if (!this._viewing) return;
+    this._viewing.abort();
+    this._viewing = null;
+    this._els.viewer.close();
+    if (history.state?.[VIEWER_STATE]) history.back();
+  }
+
+  /** Fit the picture to the window again. */
+  _resetViewer() {
+    this._view = { scale: 1, x: 0, y: 0 };
+    this._zoomViewer(1, [0, 0]);
+  }
+
+  /** Zoom the larger view, moving what's at one point of the window to another. */
+  _zoomViewer(scale, from, to = from, smooth = false) {
+    const { viewer, viewed } = this._els;
+    const old = this._view;
+    const next = Math.min(Math.max(scale, 1), VIEWER_MAX_ZOOM);
+    const sides = [
+      [window.innerWidth, viewed.offsetWidth, old.x],
+      [window.innerHeight, viewed.offsetHeight, old.y],
+    ];
+    const [x, y] = sides.map(([space, side, offset], i) => {
+      const middle = space / 2;
+      const moved = to[i] - middle - (next / old.scale) * (from[i] - middle - offset);
+      const limit = Math.max(0, (side * next - space) / 2); // stops at the edge
+      return Math.min(Math.max(moved, -limit), limit);
+    });
+    this._view = { scale: next, x, y };
+    const ease = smooth && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    viewed.style.transition = ease ? "transform 0.2s ease-out" : "none";
+    viewed.style.transform = `translate(${x}px, ${y}px) scale(${next})`;
+    viewer.classList.toggle("zoomed", next > 1);
+  }
+
+  /** The larger view: a tap or click on the picture zooms in and out, and one
+   *  beside it closes the view. It can also be pinched, scrolled and dragged. */
+  _listenToViewer() {
+    const { closeViewer, enlarge, viewed, viewer } = this._els;
+    const pointers = new Map(); // where each finger, or the mouse, is
+    let start = null;
+    let tapped = true; // false once a press turns into a drag or a pinch
+
+    enlarge.addEventListener("click", () => this._openViewer());
+    closeViewer.addEventListener("click", () => this._closeViewer());
+    viewer.addEventListener("close", () => {
+      if (viewer.open) return; // a late event, and it has been opened again since
+      pointers.clear();
+      this._closeViewer(); // closed by Escape
+    });
+    viewed.addEventListener("load", () => {
+      viewed.style.setProperty("--shape", viewed.naturalWidth / viewed.naturalHeight);
+      this._resetViewer(); // the frame may have changed image
+    });
+
+    /** The middle of the fingers, and how far apart they are. */
+    const grip = () => {
+      const points = [...pointers.values()];
+      const middle = [0, 1].map((i) => points.reduce((sum, p) => sum + p[i], 0) / points.length);
+      const [a, b] = points;
+      return { middle, spread: b ? Math.hypot(a[0] - b[0], a[1] - b[1]) : 0 };
+    };
+    viewer.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0 || closeViewer.contains(ev.target) || pointers.size === 2) return;
+      viewer.setPointerCapture(ev.pointerId);
+      pointers.set(ev.pointerId, [ev.clientX, ev.clientY]);
+      tapped = pointers.size === 1;
+      start = [ev.clientX, ev.clientY];
+    });
+    viewer.addEventListener("pointermove", (ev) => {
+      if (!pointers.has(ev.pointerId)) return;
+      if (Math.hypot(ev.clientX - start[0], ev.clientY - start[1]) > TAP_SLOP) tapped = false;
+      const before = grip();
+      pointers.set(ev.pointerId, [ev.clientX, ev.clientY]);
+      if (tapped) return;
+      const after = grip();
+      const ratio = before.spread && after.spread ? after.spread / before.spread : 1;
+      this._zoomViewer(this._view.scale * ratio, before.middle, after.middle);
+    });
+    viewer.addEventListener("lostpointercapture", (ev) => pointers.delete(ev.pointerId));
+    viewer.addEventListener("click", (ev) => {
+      if (closeViewer.contains(ev.target) || !tapped) return;
+      // By position, as the click goes to the element that captured the pointer.
+      const { left, right, top, bottom } = viewed.getBoundingClientRect();
+      const { clientX: x, clientY: y } = ev;
+      if (x < left || x > right || y < top || y > bottom) this._closeViewer();
+      else this._zoomViewer(this._view.scale > 1 ? 1 : VIEWER_TAP_ZOOM, [x, y], [x, y], true);
+    });
+    viewer.addEventListener(
+      "wheel",
+      (ev) => {
+        ev.preventDefault();
+        // Firefox can count in lines. Trackpad pinches come as small steps with Ctrl.
+        const pixels = ev.deltaY * (ev.deltaMode === WheelEvent.DOM_DELTA_LINE ? 30 : 1);
+        const factor = Math.exp(-pixels * (ev.ctrlKey ? 0.01 : 0.002));
+        this._zoomViewer(this._view.scale * factor, [ev.clientX, ev.clientY]);
+      },
+      { passive: false },
+    );
+    viewer.addEventListener("keydown", (ev) => {
+      const middle = [window.innerWidth / 2, window.innerHeight / 2];
+      const arrow = ARROWS[ev.key];
+      const step = { "+": 1.25, "=": 1.25, "-": 0.8 }[ev.key];
+      if (ev.ctrlKey || ev.metaKey || ev.altKey || !(arrow || step)) return;
+      ev.preventDefault();
+      if (step) this._zoomViewer(this._view.scale * step, middle);
+      // The arrows look around, so the picture goes the other way.
+      else this._zoomViewer(this._view.scale, middle, middle.map((m, i) => m - arrow[i] * 60));
+    });
   }
 
   /** Move the image by dragging the preview, or with the arrow keys. */
